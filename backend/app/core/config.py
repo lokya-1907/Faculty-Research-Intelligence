@@ -48,7 +48,7 @@ class Settings:
             [
                 "http://127.0.0.1:5173",
                 "http://localhost:5173",
-                "https://faculty-research-intelligence-2.vercel.app",
+                "https://faculty-research-intelligence.vercel.app",
             ]
         ),
     )
