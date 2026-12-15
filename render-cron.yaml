@@ -8,6 +8,6 @@ services:
     startCommand: python -m app.scheduler
     envVars:
       - key: SCHEDULER_BASE_URL
-        value: https://faculty-research-intelligence-3.onrender.com
+        value: https://research-pulse-v158.onrender.com
       - key: SCHEDULER_SECRET
         sync: false
