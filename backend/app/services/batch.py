@@ -20,7 +20,7 @@ _active = {'running': False, 'run_id': None}
 
 
 def _target_ids(faculty_ids=None, only_with_scholar=False, only_never_synced=False):
-    if faculty_ids:
+    if faculty_ids is not None:
         return [fid for fid in dict.fromkeys(faculty_ids) if fid][:MAX_BATCH]
     if only_with_scholar or only_never_synced:
         rows, _ = db.vfstr_authors(limit=10000, offset=0)
@@ -55,7 +55,7 @@ def _sync_many_locked(faculty_ids=None, only_with_scholar=False, only_never_sync
     run_id = extras_db.start_sync_run(kind, requested=len(targets), message='Batch synchronization started.')
     started = time.perf_counter()
     results = []
-    succeeded = failed = 0
+    succeeded = failed = skipped = partial = 0
     for faculty_id in targets:
         faculty = db.get_faculty(faculty_id)
         name = faculty['name'] if faculty else faculty_id
@@ -65,7 +65,7 @@ def _sync_many_locked(faculty_ids=None, only_with_scholar=False, only_never_sync
             try:
                 outcome = service.sync(faculty_id)
                 error = None
-                if outcome.get('status') != 'error':
+                if outcome.get('status') not in {'error'}:
                     break
             except Exception as sync_error:
                 error = sync_error
@@ -79,6 +79,10 @@ def _sync_many_locked(faculty_ids=None, only_with_scholar=False, only_never_sync
             status = outcome.get('status', 'ok')
             if status == 'ok':
                 succeeded += 1
+            elif status == 'partial':
+                partial += 1
+            elif status == 'skipped':
+                skipped += 1
             else:
                 failed += 1
             results.append({
@@ -87,6 +91,11 @@ def _sync_many_locked(faculty_ids=None, only_with_scholar=False, only_never_sync
                 'message': outcome.get('message'),
                 'statuses': outcome.get('statuses', {}),
             })
+            if status in {'partial','error'}:
+                logger.warning(
+                    'batch profile outcome faculty_id=%s name=%s status=%s sources=%s message=%s',
+                    faculty_id,name,status,outcome.get('statuses',{}),outcome.get('message'),
+                )
         except Exception as error:  # recorded, never swallowed
             failed += 1
             logger.exception('batch sync failed for faculty_id=%s', faculty_id)
@@ -97,18 +106,28 @@ def _sync_many_locked(faculty_ids=None, only_with_scholar=False, only_never_sync
             })
 
     duration = round(time.perf_counter() - started, 2)
-    status = 'ok' if failed == 0 else ('partial' if succeeded else 'error')
+    if not targets:
+        status='skipped'
+    elif failed and not succeeded and not partial:
+        status='error'
+    elif failed or partial or skipped:
+        status='partial'
+    else:
+        status='ok'
     summary = {
         'requested': len(targets),
         'succeeded': succeeded,
+        'partial': partial,
         'failed': failed,
-        'skipped': 0,
+        'skipped': skipped,
         'duration_seconds': duration,
         'results': results,
     }
     extras_db.finish_sync_run(
-        run_id, status, succeeded=succeeded, failed=failed, detail=summary,
-        message=f'Batch synchronization finished in {duration}s: {succeeded} succeeded, {failed} failed.',
+        run_id, status, succeeded=succeeded, failed=failed, skipped=skipped,
+        detail=summary,
+        message=(f'Batch synchronization finished in {duration}s: {succeeded} succeeded, '
+                 f'{partial} partial, {failed} failed, {skipped} skipped.'),
     )
     extras_db.log_audit('batch_sync', 'sync_run', str(run_id), actor, summary)
     return {'run_id': run_id, 'status': status, **summary}
@@ -142,9 +161,10 @@ def sync_many_background(faculty_ids=None, only_with_scholar=False,
 
 def batch_status():
     runs = extras_db.sync_runs(limit=10)
+    active=extras_db.active_sync_run()
     return {
-        'running': _active['running'],
-        'run_id': _active['run_id'],
+        'running': _active['running'] or bool(active),
+        'run_id': _active['run_id'] or (active['id'] if active else None),
         'runs': runs,
         'latest': runs[0] if runs else None,
     }

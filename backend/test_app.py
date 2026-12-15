@@ -257,9 +257,119 @@ def test_sync_without_verified_author_id_does_not_assign_publications(monkeypatc
 
     result=service.sync('faculty-test')
 
-    assert result['status'] == 'partial'
+    assert result['status'] == 'skipped'
     assert result['statuses']['scopus_search'] == 'author_id_required'
     assert 'verified Scopus Author ID is required' in result['message']
+
+def test_scopus_pagination_fetches_every_publication(monkeypatch):
+    starts=[]
+
+    def fake_request(path,params):
+        starts.append(params['start'])
+        first=params['start']
+        last=min(first+params['count'],31)
+        return {'search-results':{
+            'entry':[{'eid':f'doc-{index}'} for index in range(first,last)],
+            'opensearch:totalResults':'31',
+        }}
+
+    monkeypatch.setattr(scopus,'request',fake_request)
+
+    assert len(scopus.documents(author_id='12345'))==31
+    assert starts==[0,25]
+
+def test_metric_updates_preserve_missing_values_and_update_same_day(directory_db):
+    directory_db.upsert_faculty({'id':'metric-faculty','name':'Metric Faculty','institution':'VFSTR'})
+    directory_db.add_metric('metric-faculty',{
+        'source':'google_scholar','citations':18,'h_index':4,'i10_index':2,
+        'captured_at':'2026-12-15T08:00:00+00:00',
+    })
+
+    directory_db.add_metric('metric-faculty',{
+        'source':'google_scholar','citations':22,'captured_at':'2026-12-15T09:00:00+00:00',
+    })
+
+    latest=directory_db.latest_metrics('metric-faculty')[0]
+    with directory_db.conn() as connection:
+        rows=connection.execute(
+            "SELECT COUNT(*) FROM metrics WHERE faculty_id=? AND source='google_scholar'",
+            ('metric-faculty',),
+        ).fetchone()[0]
+    assert latest['citations']==22
+    assert latest['h_index']==4
+    assert latest['i10_index']==2
+    assert latest['captured_at']=='2026-12-15T09:00:00+00:00'
+    assert rows==1
+
+def test_failed_empty_provider_responses_preserve_live_metrics_and_publications(directory_db,monkeypatch):
+    faculty_id='scopus-preserve'
+    directory_db.upsert_faculty({
+        'id':faculty_id,'name':'Scopus Preserve','institution':'VFSTR',
+        'scopus_author_id':'123456',
+    })
+    directory_db.add_metric(faculty_id,{
+        'source':'scopus_search','citations':44,'h_index':3,'i10_index':2,
+        'publications':8,'captured_at':'2026-12-14T08:00:00+00:00',
+    })
+    directory_db.replace_publications(faculty_id,[{
+        'id':'scopus:existing','title':'Previously retrieved publication',
+        'citations':9,'source':'scopus',
+    }])
+    monkeypatch.setattr(scopus.settings,'scopus_api_key','test-key')
+    monkeypatch.setattr(scopus.settings,'scopus_enabled',True)
+    monkeypatch.setattr(scopus,'documents',lambda **kwargs:[])
+
+    result=service.sync(faculty_id)
+
+    latest=directory_db.latest_metrics(faculty_id)[0]
+    publications=directory_db.publications(faculty_id)
+    assert result['statuses']['scopus_search']=='error'
+    assert latest['citations']==44
+    assert latest['h_index']==3
+    assert [publication['id'] for publication in publications]==['scopus:existing']
+
+def test_identical_scopus_work_is_persisted_for_each_faculty(directory_db):
+    directory_db.upsert_faculty({'id':'faculty-a','name':'Faculty A','institution':'VFSTR'})
+    directory_db.upsert_faculty({'id':'faculty-b','name':'Faculty B','institution':'VFSTR'})
+    directory_db.replace_publications('faculty-a',[{
+        'id':'scopus:shared-eid','title':'Shared publication','citations':6,'source':'scopus',
+    }])
+
+    directory_db.replace_publications('faculty-a',[{
+        'id':'faculty-a:scopus:shared-eid','legacy_id':'scopus:shared-eid',
+        'title':'Shared publication','citations':7,'source':'scopus',
+    }])
+    directory_db.replace_publications('faculty-b',[{
+        'id':'faculty-b:scopus:shared-eid','legacy_id':'scopus:shared-eid',
+        'title':'Shared publication','citations':7,'source':'scopus',
+    }])
+
+    assert [publication['id'] for publication in directory_db.publications('faculty-a')]==['faculty-a:scopus:shared-eid']
+    assert [publication['id'] for publication in directory_db.publications('faculty-b')]==['faculty-b:scopus:shared-eid']
+
+def test_empty_scholar_metrics_do_not_replace_previous_values(directory_db,monkeypatch):
+    faculty_id='scholar-preserve'
+    directory_db.upsert_faculty({
+        'id':faculty_id,'name':'Scholar Preserve','institution':'VFSTR',
+        'google_scholar_url':'https://scholar.google.com/citations?user=verified',
+    })
+    directory_db.add_metric(faculty_id,{
+        'source':'google_scholar','citations':52,'h_index':5,'i10_index':3,
+        'captured_at':'2026-12-14T08:00:00+00:00',
+    })
+    monkeypatch.setattr(scopus.settings,'scopus_api_key','')
+    monkeypatch.setattr(scopus.settings,'scopus_enabled',False)
+    monkeypatch.setattr(scholar.settings,'scholar_enabled',True)
+    monkeypatch.setattr(scholar.settings,'serpapi_api_key','test-key')
+    monkeypatch.setattr(scholar,'fetch',lambda profile_url:{'metrics':{},'publications':[]})
+
+    result=service.sync(faculty_id)
+
+    latest=directory_db.latest_metrics(faculty_id)[0]
+    assert result['statuses']['google_scholar']=='error'
+    assert latest['citations']==52
+    assert latest['h_index']==5
+    assert latest['i10_index']==3
 
 
 def test_publication_retrieval_uses_bounded_page_size(monkeypatch):
@@ -377,6 +487,88 @@ def test_official_directory_refresh_reports_import_count(directory_db):
     assert result['updated']==1
     assert result['failed_records']==[]
     assert vfstr_authors.list_authors()['total']==1
+
+def test_refresh_links_provider_ids_and_reuses_existing_metrics(directory_db):
+    author=verified_directory_test_record(
+        'Matched Faculty',source=vfstr_authors.OFFICIAL_SOURCE_NAME,
+        scopus_author_id='123456789',
+        google_scholar_url='https://scholar.google.com/citations?user=matched',
+    )
+    directory_db.upsert_faculty({
+        'id':'existing-matched-faculty','name':'Matched Faculty',
+        'institution':author['institution'],'scopus_author_id':'123456789',
+        'google_scholar_url':'https://scholar.google.com/citations?user=matched',
+    })
+    directory_db.add_metric('existing-matched-faculty',{
+        'source':'google_scholar','citations':91,'h_index':7,'i10_index':5,
+        'captured_at':'2026-12-14T08:00:00+00:00',
+    })
+
+    class TestProvider:
+        unparsed_cards=0
+        def fetch_authors(self):
+            return [author]
+
+    result=vfstr_authors.refresh_from_provider(TestProvider())
+    listing=vfstr_authors.list_authors(page_size=100)
+    linked=listing['authors'][0]
+    profile=directory_db.get_faculty(linked['faculty_id'])
+
+    assert result['profiles_linked']==1
+    assert linked['faculty_id']=='existing-matched-faculty'
+    assert profile['scopus_author_id']=='123456789'
+    assert profile['google_scholar_url']=='https://scholar.google.com/citations?user=matched'
+    assert directory_db.latest_metrics('existing-matched-faculty')[0]['citations']==91
+
+def test_conflicting_verified_provider_ids_are_not_linked_to_different_profiles(directory_db):
+    author_id=vfstr_authors.upsert_verified_author(verified_directory_test_record(
+        'Conflicting Author',source=vfstr_authors.OFFICIAL_SOURCE_NAME,
+        scopus_author_id='123456789',
+        google_scholar_url='https://scholar.google.com/citations?user=conflict',
+    ))
+    directory_db.upsert_faculty({
+        'id':'scopus-owner','name':'Scopus Owner','institution':'VFSTR',
+        'scopus_author_id':'123456789',
+    })
+    directory_db.upsert_faculty({
+        'id':'scholar-owner','name':'Scholar Owner','institution':'VFSTR',
+        'google_scholar_url':'https://scholar.google.com/citations?user=conflict',
+    })
+
+    with pytest.raises(vfstr_authors.DirectorySourceError,match='point to different'):
+        vfstr_authors.open_profile(author_id)
+
+    assert directory_db.vfstr_author(author_id)['faculty_id'] is None
+
+def test_roster_refresh_hides_stale_rows_without_deleting_history(directory_db):
+    stale_id=vfstr_authors.upsert_verified_author(verified_directory_test_record(
+        'Former Faculty',source=vfstr_authors.OFFICIAL_SOURCE_NAME,
+    ))
+    stale_faculty=vfstr_authors.open_profile(stale_id)
+    directory_db.add_metric(stale_faculty,{
+        'source':'google_scholar','citations':17,'h_index':2,'i10_index':1,
+        'captured_at':'2026-12-14T08:00:00+00:00',
+    })
+    current=verified_directory_test_record(
+        'Current Faculty',source=vfstr_authors.OFFICIAL_SOURCE_NAME,
+    )
+
+    class TestProvider:
+        unparsed_cards=0
+        def fetch_authors(self):
+            return [current]
+
+    result=vfstr_authors.refresh_from_provider(TestProvider())
+    visible=vfstr_authors.list_authors(page_size=100)
+    stale=directory_db.vfstr_author(stale_id)
+    with directory_db.conn() as connection:
+        author_count=connection.execute('SELECT COUNT(*) FROM vfstr_authors').fetchone()[0]
+
+    assert result['status']=='ok'
+    assert visible['total']==1
+    assert author_count==2
+    assert stale['roster_active']==0
+    assert directory_db.latest_metrics(stale_faculty)[0]['citations']==17
 
 
 def test_official_directory_refresh_route_reports_source_and_total(directory_db, monkeypatch):
@@ -496,10 +688,30 @@ def test_april_spreadsheet_import_preserves_official_identity_and_nullable_metri
     saved_report=db.latest_vfstr_metric_import_report()
     assert saved_report['report']['matched_count']==1
     assert saved_report['report']['unmatched_vfstr_count']==0
-
     repeated=vfstr_cse_metrics.import_april_2026_metrics(http_get=lambda *args,**kwargs:Response())
     assert repeated['imported_count']==1
     assert len(directory_db.metric_history(directory['faculty_id']))==1
+
+
+def test_author_cards_do_not_display_historical_spreadsheet_metrics_as_live(directory_db):
+    author_id=vfstr_authors.upsert_verified_author(verified_directory_test_record('Historical Faculty',department='CSE'))
+    faculty_id=vfstr_authors.open_profile(author_id)
+    db.upsert_metric_snapshot(faculty_id,{
+        'source':'vfstr_cse_dataset','snapshot_date':'2026-04','data_status':'Not Updated',
+        'google_scholar_citations':48,'google_scholar_h_index':3,'google_scholar_i10_index':1,
+        'scopus_citations':36,'scopus_h_index':2,'status':'Not Updated',
+    })
+
+    with TestClient(app) as c:
+        response=c.get('/api/v1/authors')
+
+    assert response.status_code==200
+    author=response.json()['authors'][0]
+    assert author['google_scholar_citations'] is None
+    assert author['google_scholar_h_index'] is None
+    assert author['google_scholar_i10'] is None
+    assert author['scopus_citations'] is None
+    assert author['scopus_h_index'] is None
 
 
 def test_vfstr_april_source_and_status_filters(directory_db):

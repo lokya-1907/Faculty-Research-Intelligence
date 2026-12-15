@@ -1,0 +1,13 @@
+services:
+  - type: cron
+    name: research-pulse-scheduled-sync
+    runtime: python
+    rootDir: backend
+    schedule: "0 */6 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m app.scheduler
+    envVars:
+      - key: SCHEDULER_BASE_URL
+        value: https://faculty-research-intelligence-3.onrender.com
+      - key: SCHEDULER_SECRET
+        sync: false

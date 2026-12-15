@@ -37,11 +37,21 @@ async def periodic_sync():
             else:
                 logger.info('Scheduled VFSTR roster refresh completed: %s updated.', roster['updated'])
 
-            outcome=batch.sync_many(actor='scheduler',kind='scheduled_sync')
-            if outcome['failed']:
-                logger.warning('Scheduled synchronization finished with %s failure(s) of %s.',outcome['failed'],outcome['requested'])
+            outcome=batch.sync_many(
+                faculty_ids=vfstr_authors.current_faculty_ids(),
+                actor='scheduler',
+                kind='scheduled_sync',
+            )
+            if outcome['failed'] or outcome['partial']:
+                logger.warning(
+                    'Scheduled synchronization finished: %s succeeded, %s partial, %s failed, %s skipped of %s.',
+                    outcome['succeeded'],outcome['partial'],outcome['failed'],outcome['skipped'],outcome['requested'],
+                )
             else:
-                logger.info('Scheduled synchronization completed for %s profile(s).',outcome['succeeded'])
+                logger.info(
+                    'Scheduled synchronization finished: %s succeeded, %s skipped of %s.',
+                    outcome['succeeded'],outcome['skipped'],outcome['requested'],
+                )
         except Exception:
             logger.exception('Scheduled synchronization failed.')
 
@@ -56,9 +66,10 @@ async def lifespan(app):
     tasks=[]
     if settings.sync_scheduler_enabled:
         tasks.append(asyncio.create_task(periodic_sync()))
+    if settings.backup_scheduler_enabled:
         tasks.append(asyncio.create_task(maintenance.periodic_backup()))
-    else:
-        logger.info('Background synchronization and backups are disabled by configuration.')
+    if not tasks:
+        logger.info('In-process synchronization and backup schedulers are disabled by configuration.')
     try:
         yield
     finally:
@@ -80,7 +91,7 @@ async def require_auth(request, call_next):
     started=time.perf_counter()
     if request.method == 'OPTIONS':
         return await call_next(request)
-    if settings.auth_required and request.url.path.startswith('/api/v1/') and request.url.path not in {'/api/v1/health','/api/v1/auth/login'}:
+    if settings.auth_required and request.url.path.startswith('/api/v1/') and request.url.path not in {'/api/v1/health','/api/v1/auth/login','/api/v1/sync/scheduled'}:
         header=request.headers.get('Authorization','')
         token=header[7:] if header.lower().startswith('bearer ') else ''
         if not auth.verify_token(token):

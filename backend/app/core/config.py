@@ -48,7 +48,7 @@ class Settings:
             [
                 "http://127.0.0.1:5173",
                 "http://localhost:5173",
-                "https://faculty-research-intelligence.vercel.app",
+                "https://faculty-research-intelligence-2.vercel.app",
             ]
         ),
     )
@@ -99,7 +99,8 @@ class Settings:
         )
     )
 
-    sync_scheduler_enabled = as_bool("SYNC_SCHEDULER_ENABLED", True)
+    sync_scheduler_enabled = as_bool("SYNC_SCHEDULER_ENABLED", False)
+    backup_scheduler_enabled = as_bool("BACKUP_SCHEDULER_ENABLED", True)
 
     scheduler_secret = os.getenv("SCHEDULER_SECRET", "")
 
@@ -116,7 +117,7 @@ class Settings:
 
     auth_password = os.getenv(
         "AUTH_PASSWORD",
-        "change-me-now",
+        "",
     )
 
     auth_secret = os.getenv(

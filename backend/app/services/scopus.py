@@ -29,7 +29,7 @@ def request(path, params):
     # still classified into exactly the same ScopusError messages as before.
     try:
         data = http_client.get_json(BASE + path, params=params, headers=headers(), timeout=25,
-                                    provider='scopus', breaker=False)
+                                    provider='scopus')
     except http_client.CircuitOpen as e:
         raise ScopusError(f'Scopus API temporarily unavailable: {e}') from e
     except http_client.RetryExhausted as e:
@@ -125,8 +125,13 @@ def _search_documents(query: str, count: int = 25, start: int = 0):
         raise last_error
     sr = data.get('search-results', {})
     entries = sr.get('entry', []) or []
+    if isinstance(entries,dict):
+        entries=[entries]
+    if not isinstance(entries,list):
+        raise ScopusError('Scopus Search returned an invalid publication response.')
     entries = [entry for entry in entries if isinstance(entry, dict) and 'error' not in entry]
-    return entries, int(sr.get('opensearch:totalResults', 0) or 0)
+    total=int(sr.get('opensearch:totalResults',0) or 0)
+    return entries,max(total,len(entries))
 
 
 def _search_all_documents(query: str, count: int = 25):
@@ -134,19 +139,35 @@ def _search_all_documents(query: str, count: int = 25):
     if not entries:
         return [], total
 
-    page_size = min(count, 25)
-    result_limit = min(total, MAX_SEARCH_RESULTS)
+    if total > MAX_SEARCH_RESULTS:
+        raise ScopusError(
+            f'Scopus Search reported {total} publications, exceeding the supported complete-sync limit of {MAX_SEARCH_RESULTS}. Existing metrics were retained.'
+        )
+    result_limit = total
     collected = list(entries)
     start = len(entries)
     while start < result_limit:
-        page, page_total = _search_documents(query, page_size, start)
+        page, page_total = _search_documents(query, min(count,25), start)
         total = max(total, page_total)
+        if total > MAX_SEARCH_RESULTS:
+            raise ScopusError(
+                f'Scopus Search reported {total} publications, exceeding the supported complete-sync limit of {MAX_SEARCH_RESULTS}. Existing metrics were retained.'
+            )
+        result_limit=total
         if not page:
-            break
+            raise ScopusError(
+                f'Scopus Search pagination stopped at {start} of {total} publications. Existing metrics were retained.'
+            )
         collected.extend(page)
         start += len(page)
-        if len(page) < page_size:
-            break
+        if start > MAX_SEARCH_RESULTS:
+            raise ScopusError(
+                f'Scopus Search exceeded the supported complete-sync limit of {MAX_SEARCH_RESULTS}. Existing metrics were retained.'
+            )
+    if len(collected) < result_limit:
+        raise ScopusError(
+            f'Scopus Search returned {len(collected)} of {result_limit} publications. Existing metrics were retained.'
+        )
 
     unique = {}
     for entry in collected:
@@ -167,10 +188,12 @@ def search_publications(name, institution=''):
 
 def documents(author_id=None, name=None, institution=''):
     if author_id:
+        if not re.fullmatch(r'\d+',str(author_id)):
+            raise ScopusError('A verified numeric Scopus Author ID is required for publication retrieval.')
         query = f'AU-ID({author_id})'
     elif name:
         query = _author_query(name) + _affil_query(institution)
     else:
         raise ScopusError('A Scopus author ID or faculty name is required for publication retrieval.')
-    entries, _ = _search_documents(query, 25)
+    entries, _ = _search_all_documents(query, 25)
     return entries

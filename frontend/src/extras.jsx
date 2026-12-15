@@ -481,7 +481,7 @@ function OperationsPanel({ apiFetch }) {
     <article className="extras-card">
       <span className="label">BATCH SYNCHRONIZATION</span>
       <h3>{status?.running ? 'A batch is running' : 'Refresh many profiles at once'}</h3>
-      <p>Runs in the background. Every profile's outcome is recorded, including failures, so nothing is silently skipped.</p>
+      <p>Runs in the background. Every profile's outcome is recorded, including partial results, failures, and profiles without linked sources.</p>
       <div className="extras-actions">
         <button className="primary" disabled={busy !== '' || status?.running} onClick={() => startBatch({ only_never_synced: true })}><RefreshCw size={15} />Sync never-synced profiles</button>
         <button className="secondary" disabled={busy !== '' || status?.running} onClick={() => startBatch({ only_with_scholar: true })}><RefreshCw size={15} />Sync linked Scholar profiles</button>
@@ -491,15 +491,17 @@ function OperationsPanel({ apiFetch }) {
       {error && <div className="notice error"><AlertCircle size={15} />{error}</div>}
       {message && <div className="notice" style={{ background: '#edf9f1', color: '#2e7a4b' }}><CheckCircle2 size={15} />{message}</div>}
       {runs.length > 0 && <table className="extras-table">
-        <thead><tr><th>Run</th><th>Kind</th><th>Status</th><th>OK</th><th>Failed</th><th>Finished</th></tr></thead>
+        <thead><tr><th>Run</th><th>Kind</th><th>Status</th><th>OK</th><th>Partial</th><th>Failed</th><th>Skipped</th><th>Finished</th></tr></thead>
         <tbody>
           {runs.map(run => (
             <tr key={run.id} className={run.status === 'error' ? 'is-error' : ''}>
               <td>{run.id}</td>
               <td>{run.kind}</td>
-              <td><span className={'extras-pill ' + (run.status === 'ok' ? 'ok' : run.status === 'partial' ? 'warn' : 'bad')}>{run.status}</span></td>
+              <td><span className={'extras-pill ' + (run.status === 'ok' ? 'ok' : ['partial','skipped'].includes(run.status) ? 'warn' : 'bad')}>{run.status}</span></td>
               <td>{run.succeeded}</td>
+              <td>{run.detail?.partial || 0}</td>
               <td>{run.failed}</td>
+              <td>{run.skipped}</td>
               <td>{run.finished_at ? new Date(run.finished_at).toLocaleString() : 'running'}</td>
             </tr>
           ))}

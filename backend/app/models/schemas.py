@@ -76,6 +76,12 @@ class VFSTRAuthor(BaseModel):
     metrics_date: Optional[str] = None
     google_scholar_metrics_at: Optional[str] = None
     scopus_metrics_at: Optional[str] = None
+    google_scholar_sync_status: Optional[str] = None
+    google_scholar_sync_message: Optional[str] = None
+    google_scholar_last_attempt_at: Optional[str] = None
+    scopus_sync_status: Optional[str] = None
+    scopus_sync_message: Optional[str] = None
+    scopus_last_attempt_at: Optional[str] = None
     last_updated: str
 
 class VFSTRAuthorPage(BaseModel):
@@ -96,11 +102,12 @@ class VFSTRAuthorRefreshResult(BaseModel):
     source_url: str
     records_found: int
     updated: int
+    profiles_linked: int = 0
     failed_records: list[dict[str,str]]
     unparsed_cards: int
+    error_message: Optional[str] = None
     author_count: int
     last_updated: Optional[str] = None
-    error_message: Optional[str] = None
 
 class Metric(BaseModel):
     source: Literal['scopus_search','scopus','google_scholar','manual','vfstr_cse_dataset']
@@ -143,6 +150,8 @@ class FacultyProfile(BaseModel):
     publications: list[Publication] = []
     last_synced_at: Optional[str] = None
     source_status: dict[str, str] = {}
+    source_messages: dict[str, Optional[str]] = {}
+    source_attempted_at: dict[str, str] = {}
     research_interests: Optional[list[str]] = None
     professional_memberships: Optional[str] = None
     google_scholar_i10: Optional[int] = None

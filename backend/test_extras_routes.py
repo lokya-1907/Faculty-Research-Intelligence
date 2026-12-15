@@ -206,6 +206,84 @@ def test_second_concurrent_batch_is_rejected(client, monkeypatch):
         time.sleep(0.05)
 
 
+def test_database_sync_run_lock_prevents_overlap_and_recovers_stale_run(client):
+    first=extras_db.start_sync_run('scheduled_sync')
+    with pytest.raises(RuntimeError,match='already running'):
+        extras_db.start_sync_run('batch_sync')
+
+    from app.services import db
+    with db.conn() as connection:
+        connection.execute(
+            "UPDATE sync_runs SET started_at='2020-01-01T00:00:00+00:00' WHERE id=?",
+            (first,),
+        )
+
+    second=extras_db.start_sync_run('scheduled_sync')
+    assert extras_db.sync_run(first)['status']=='error'
+    assert extras_db.sync_run(second)['status']=='running'
+    extras_db.finish_sync_run(second,'ok')
+
+def test_failure_summary_does_not_report_a_recovered_provider_as_failing(client):
+    from app.services import db
+    faculty_id,_=_seed()
+    db.log_sync(faculty_id,'scopus_search','error','Temporary provider error.')
+    db.log_sync(faculty_id,'scopus_search','ok','Provider recovered.')
+
+    summary=extras_db.sync_failure_summary()
+
+    assert summary['failing_sources']==[]
+    assert summary['recent_errors'][0]['message']=='Temporary provider error.'
+
+
+def test_scheduled_sync_uses_current_roster_and_scheduler_secret(client,monkeypatch):
+    from app.core.config import settings
+    from app.main import app
+    from app.services import batch, vfstr_authors
+
+    record={
+        'name':'Scheduled Faculty',
+        'institution':"Vignan's Foundation for Science, Technology and Research",
+        'department':'CSE',
+        'source':vfstr_authors.OFFICIAL_SOURCE_NAME,
+        'source_url':'https://vignan.ac.in/official',
+        'verified':True,
+    }
+
+    class TestProvider:
+        source_url='https://vignan.ac.in/official'
+        unparsed_cards=0
+        def fetch_authors(self):
+            return [record]
+
+    captured={}
+    monkeypatch.setattr(settings,'scheduler_secret','test-scheduler-secret')
+    monkeypatch.setattr(settings,'auth_required',True)
+    monkeypatch.setattr(vfstr_authors,'OfficialVFSTRCSERosterProvider',TestProvider)
+    def fake_sync_many(*,faculty_ids,actor,kind):
+        captured.update({'faculty_ids':faculty_ids,'actor':actor,'kind':kind})
+        return {'status':'ok','requested':len(faculty_ids),'succeeded':len(faculty_ids),
+                'partial':0,'failed':0,'skipped':0}
+    monkeypatch.setattr(batch,'sync_many',fake_sync_many)
+
+    from fastapi.testclient import TestClient
+    with TestClient(app) as authenticated_client:
+        denied=authenticated_client.post(
+            '/api/v1/sync/scheduled',
+            headers={'X-Scheduler-Secret':'wrong'},
+        )
+        response=authenticated_client.post(
+            '/api/v1/sync/scheduled',
+            headers={'X-Scheduler-Secret':'test-scheduler-secret'},
+        )
+
+    assert denied.status_code==403
+    assert response.status_code==200
+    assert response.json()['roster']['profiles_linked']==1
+    assert len(captured['faculty_ids'])==1
+    assert captured['kind']=='scheduled_sync'
+    assert captured['actor']=='external_scheduler'
+
+
 # ------------------------------------------------------------ maintenance
 
 def test_periodic_backup_runs_then_cancels_cleanly(tmp_path, monkeypatch):

@@ -72,6 +72,7 @@ def init_db():
           source TEXT NOT NULL,
           source_url TEXT NOT NULL,
           verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0,1)),
+          roster_active INTEGER NOT NULL DEFAULT 1 CHECK(roster_active IN (0,1)),
           data_status TEXT,
           metrics_date TEXT,
           last_updated TEXT NOT NULL,
@@ -94,6 +95,7 @@ def init_db():
             'designation':'TEXT','campus':'TEXT','research_interests':'TEXT','professional_memberships':'TEXT',
             'photo_url':'TEXT','google_scholar_url':'TEXT','google_scholar_i10':'INTEGER','google_scholar_h_index':'INTEGER','google_scholar_citations':'INTEGER',
             'scopus_profile_url':'TEXT','scopus_h_index':'INTEGER','scopus_citations':'INTEGER','data_status':'TEXT','metrics_date':'TEXT',
+            'roster_active':'INTEGER NOT NULL DEFAULT 1',
         }
         for column,definition in directory_columns.items():
             if column not in columns:
@@ -229,7 +231,8 @@ def latest_vfstr_metric_import_report():
         return report
 
 
-_VFSTR_AUTHOR_FILTER = "verified=1 AND source_url<>'' AND (lower(institution) LIKE '%vignan%' OR lower(institution) LIKE '%vfstr%')"
+_VFSTR_AUTHOR_BASE_FILTER = "verified=1 AND source_url<>'' AND (lower(institution) LIKE '%vignan%' OR lower(institution) LIKE '%vfstr%')"
+_VFSTR_AUTHOR_FILTER = _VFSTR_AUTHOR_BASE_FILTER + " AND roster_active=1"
 
 
 def _vfstr_author_record(row):
@@ -288,13 +291,13 @@ def vfstr_authors(search='', department='', school='', designation='', research_
 
 def vfstr_author(author_id):
     with conn() as db:
-        row=db.execute('SELECT * FROM vfstr_authors WHERE id=? AND '+_VFSTR_AUTHOR_FILTER,(author_id,)).fetchone()
+        row=db.execute('SELECT * FROM vfstr_authors WHERE id=? AND '+_VFSTR_AUTHOR_BASE_FILTER,(author_id,)).fetchone()
         return _vfstr_author_record(row) if row else None
 
 
 def link_vfstr_author_profile(author_id, faculty_id):
     with conn() as db:
-        db.execute('UPDATE vfstr_authors SET faculty_id=? WHERE id=? AND '+_VFSTR_AUTHOR_FILTER,(faculty_id,author_id))
+        db.execute('UPDATE vfstr_authors SET faculty_id=? WHERE id=? AND '+_VFSTR_AUTHOR_BASE_FILTER,(faculty_id,author_id))
 
 
 def vfstr_author_departments():
@@ -313,6 +316,48 @@ def vfstr_authors_last_updated():
     with conn() as db:
         row=db.execute('SELECT MAX(last_updated) value FROM vfstr_authors WHERE '+_VFSTR_AUTHOR_FILTER).fetchone()
         return row['value']
+
+def set_vfstr_roster_current(source, author_ids):
+    author_ids=list(dict.fromkeys(author_ids))
+    with conn() as db:
+        db.execute('UPDATE vfstr_authors SET roster_active=0 WHERE source=? AND verified=1',(source,))
+        if author_ids:
+            db.executemany(
+                'UPDATE vfstr_authors SET roster_active=1 WHERE source=? AND id=?',
+                [(source,author_id) for author_id in author_ids],
+            )
+
+def current_vfstr_faculty_ids(source):
+    with conn() as db:
+        rows=db.execute(
+            '''SELECT faculty_id FROM vfstr_authors
+               WHERE source=? AND roster_active=1 AND verified=1
+                 AND faculty_id IS NOT NULL ORDER BY lower(name)''',
+            (source,),
+        ).fetchall()
+    return [row['faculty_id'] for row in rows]
+
+def matching_faculty_ids(field, value):
+    columns={'scopus_author_id','google_scholar_url'}
+    if field not in columns:
+        raise ValueError('Unsupported faculty identity field.')
+    with conn() as db:
+        rows=db.execute(
+            f'SELECT id FROM faculty WHERE {field}=? ORDER BY id LIMIT 2',
+            (value,),
+        ).fetchall()
+    return [row['id'] for row in rows]
+
+def faculty_ids_by_name_and_institution(name, institution):
+    with conn() as db:
+        rows=db.execute(
+            '''SELECT id FROM faculty
+               WHERE lower(trim(name))=lower(trim(?))
+                 AND lower(trim(institution))=lower(trim(?))
+               ORDER BY id LIMIT 2''',
+            (name,institution),
+        ).fetchall()
+    return [row['id'] for row in rows]
 
 def upsert_faculty(data):
     t=now()
@@ -368,15 +413,46 @@ def all_faculty_ids():
     with conn() as db: return [r['id'] for r in db.execute('SELECT id FROM faculty ORDER BY updated_at DESC').fetchall()]
 
 def add_metric(fid,m):
-    if m.get('captured_at'):
-        captured_day=str(m['captured_at'])[:10]
-        with conn() as db:
-            latest=db.execute('SELECT * FROM metrics WHERE faculty_id=? AND source=? ORDER BY id DESC LIMIT 1',(fid,m['source'])).fetchone()
-        if latest and str(latest['captured_at'])[:10]==captured_day:
-            same=all(latest[key]==m.get(key) for key in ('citations','h_index','i10_index','publications'))
-            if same:
+    captured_at=m.get('captured_at') or now()
+    captured_day=str(captured_at)[:10]
+    fields=('citations','h_index','i10_index','publications')
+    with conn() as db:
+        latest=db.execute(
+            'SELECT * FROM metrics WHERE faculty_id=? AND source=? ORDER BY id DESC LIMIT 1',
+            (fid,m['source']),
+        ).fetchone()
+        values={
+            key: m.get(key) if m.get(key) is not None else (latest[key] if latest else None)
+            for key in fields
+        }
+        if not any(value is not None for value in values.values()):
+            return False
+        same_day=db.execute(
+            '''SELECT * FROM metrics WHERE faculty_id=? AND source=?
+               AND substr(captured_at,1,10)=? ORDER BY id DESC LIMIT 1''',
+            (fid,m['source'],captured_day),
+        ).fetchone()
+        if same_day:
+            if all(same_day[key]==values[key] for key in fields):
+                if same_day['captured_at']!=captured_at or same_day['status']!=m.get('status','ok'):
+                    db.execute(
+                        'UPDATE metrics SET captured_at=?,status=? WHERE id=?',
+                        (captured_at,m.get('status','ok'),same_day['id']),
+                    )
                 return False
-    with conn() as db: db.execute('INSERT INTO metrics(faculty_id,source,citations,h_index,i10_index,publications,captured_at,status) VALUES(?,?,?,?,?,?,?,?)',(fid,m['source'],m.get('citations'),m.get('h_index'),m.get('i10_index'),m.get('publications'),m.get('captured_at',now()),m.get('status','ok')))
+            db.execute(
+                '''UPDATE metrics SET citations=?,h_index=?,i10_index=?,publications=?,
+                   captured_at=?,status=? WHERE id=?''',
+                (values['citations'],values['h_index'],values['i10_index'],
+                 values['publications'],captured_at,m.get('status','ok'),same_day['id']),
+            )
+            return True
+        db.execute(
+            '''INSERT INTO metrics(faculty_id,source,citations,h_index,i10_index,publications,captured_at,status)
+               VALUES(?,?,?,?,?,?,?,?)''',
+            (fid,m['source'],values['citations'],values['h_index'],values['i10_index'],
+             values['publications'],captured_at,m.get('status','ok')),
+        )
     return True
 
 def latest_metrics(fid):
@@ -389,9 +465,33 @@ def metric_history(fid,limit=50):
 
 def replace_publications(fid, pubs):
     with conn() as db:
-        db.execute('DELETE FROM publications WHERE faculty_id=?',(fid,))
         for p in pubs:
-            db.execute('INSERT OR REPLACE INTO publications(id,faculty_id,title,year,journal,doi,citations,source,url,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(p['id'],fid,p['title'],p.get('year'),p.get('journal'),p.get('doi'),p.get('citations'),p.get('source','scopus'),p.get('url'),now()))
+            legacy_id=p.get('legacy_id')
+            publication_id=p['id']
+            if legacy_id and legacy_id!=publication_id:
+                legacy=db.execute(
+                    'SELECT faculty_id FROM publications WHERE id=?',
+                    (legacy_id,),
+                ).fetchone()
+                target=db.execute(
+                    'SELECT id FROM publications WHERE id=?',
+                    (publication_id,),
+                ).fetchone()
+                if legacy and legacy['faculty_id']==fid and not target:
+                    db.execute(
+                        'UPDATE publications SET id=? WHERE id=? AND faculty_id=?',
+                        (publication_id,legacy_id,fid),
+                    )
+            db.execute(
+                '''INSERT INTO publications(id,faculty_id,title,year,journal,doi,citations,source,url,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     faculty_id=excluded.faculty_id,title=excluded.title,year=excluded.year,journal=excluded.journal,
+                     doi=excluded.doi,citations=excluded.citations,source=excluded.source,
+                     url=excluded.url,updated_at=excluded.updated_at''',
+                (p['id'],fid,p['title'],p.get('year'),p.get('journal'),p.get('doi'),
+                 p.get('citations'),p.get('source','scopus'),p.get('url'),now()),
+            )
 
 def publications(fid,limit=100):
     with conn() as db: return [dict(r) for r in db.execute('SELECT * FROM publications WHERE faculty_id=? ORDER BY year DESC, citations DESC LIMIT ?',(fid,limit)).fetchall()]
@@ -410,6 +510,18 @@ def delete_history_item(i):
 
 def log_sync(fid,source,status,message):
     with conn() as db: db.execute('INSERT INTO sync_log(faculty_id,source,status,message,synced_at) VALUES(?,?,?,?,?)',(fid,source,status,message,now()))
+
+def latest_sync_statuses(fid):
+    with conn() as db:
+        rows=db.execute(
+            '''SELECT source,status,message,synced_at FROM sync_log
+               WHERE faculty_id=? ORDER BY id DESC''',
+            (fid,),
+        ).fetchall()
+    latest={}
+    for row in rows:
+        latest.setdefault(row['source'],dict(row))
+    return latest
 
 def previous_metric(fid,source):
     with conn() as db: return db.execute('SELECT * FROM metrics WHERE faculty_id=? AND source=? ORDER BY id DESC LIMIT 2',(fid,source)).fetchall()

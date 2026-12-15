@@ -10,7 +10,7 @@ import json
 import logging
 import shutil
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.core.config import settings
@@ -128,11 +128,37 @@ def schema_version():
 
 def start_sync_run(kind, requested=0, message=None):
     with db.conn() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        stale_before=datetime.now(timezone.utc)-timedelta(hours=3)
+        running=connection.execute(
+            "SELECT id,started_at FROM sync_runs WHERE status='running' ORDER BY id"
+        ).fetchall()
+        for active in running:
+            try:
+                started=datetime.fromisoformat(active['started_at'].replace('Z','+00:00'))
+            except (TypeError,ValueError):
+                raise RuntimeError('A batch synchronization is already running.')
+            if started.tzinfo is None:
+                started=started.replace(tzinfo=timezone.utc)
+            if started>=stale_before:
+                raise RuntimeError('A batch synchronization is already running.')
+            connection.execute(
+                '''UPDATE sync_runs SET status='error',finished_at=?,message=?
+                   WHERE id=? AND status='running' ''',
+                (now(),'Previous synchronization stopped before recording completion.',active['id']),
+            )
         cursor = connection.execute(
             'INSERT INTO sync_runs(kind,status,started_at,requested,message) VALUES(?,?,?,?,?)',
             (kind, 'running', now(), requested, message),
         )
         return cursor.lastrowid
+
+def active_sync_run():
+    with db.conn() as connection:
+        row=connection.execute(
+            "SELECT * FROM sync_runs WHERE status='running' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return _run_record(row) if row else None
 
 
 def finish_sync_run(run_id, status, succeeded=0, failed=0, skipped=0, detail=None, message=None):
@@ -179,8 +205,13 @@ def sync_failure_summary():
             "SELECT * FROM sync_runs WHERE status IN ('error','failed') ORDER BY id DESC LIMIT 1"
         ).fetchone()
         failing_sources = connection.execute(
-            """SELECT source, COUNT(*) failures, MAX(synced_at) last_at
-               FROM sync_log WHERE status='error'
+            """WITH latest AS (
+                   SELECT faculty_id,source,status,synced_at,
+                          ROW_NUMBER() OVER (PARTITION BY faculty_id,source ORDER BY id DESC) position
+                   FROM sync_log
+               )
+               SELECT source,COUNT(*) failures,MAX(synced_at) last_at
+               FROM latest WHERE position=1 AND status='error'
                GROUP BY source ORDER BY failures DESC LIMIT 10"""
         ).fetchall()
         recent_errors = connection.execute(

@@ -174,19 +174,45 @@ def open_profile(author_id):
     if not author:
         return None
     faculty_id=author.get('faculty_id')
-    if not faculty_id or not db.get_faculty(faculty_id):
-        faculty_id='fac_vfstr_'+hashlib.sha256(author['id'].encode()).hexdigest()[:16]
-        db.upsert_faculty({
-            'id':faculty_id,
-            'name':author['name'],
-            'institution':author['institution'],
-            'department':author.get('department') or '',
-            'designation':author.get('designation') or '',
-            'orcid':author.get('orcid'),
-            'scopus_author_id':author.get('scopus_author_id'),
-        })
-        db.link_vfstr_author_profile(author['id'],faculty_id)
+    linked=bool(faculty_id and db.get_faculty(faculty_id))
+    external_matches=[]
+    for field in ('scopus_author_id','google_scholar_url'):
+        value=author.get(field)
+        if value:
+            matches=db.matching_faculty_ids(field,value)
+            if len(matches)>1:
+                raise DirectorySourceError(f'Multiple faculty profiles match this verified {field}.')
+            external_matches.extend(matches)
+    if len(set(external_matches))>1:
+        raise DirectorySourceError('Verified Scopus and Google Scholar identifiers point to different faculty profiles.')
+    if linked and external_matches and external_matches[0]!=faculty_id:
+        raise DirectorySourceError('A verified provider identifier points to a different linked faculty profile.')
+    if not linked:
+        if external_matches:
+            faculty_id=external_matches[0]
+        else:
+            matches=db.faculty_ids_by_name_and_institution(author['name'],author['institution'])
+            if len(matches)>1:
+                raise DirectorySourceError('Multiple faculty profiles match this verified directory author.')
+            faculty_id=matches[0] if matches else 'fac_vfstr_'+hashlib.sha256(author['id'].encode()).hexdigest()[:16]
+    db.upsert_faculty({
+        'id':faculty_id,
+        'name':author['name'],
+        'institution':author['institution'],
+        'department':author.get('department') or '',
+        'designation':author.get('designation') or '',
+        'orcid':author.get('orcid'),
+        'scopus_author_id':author.get('scopus_author_id'),
+        'scopus_profile_url':author.get('scopus_profile_url'),
+        'google_scholar_url':author.get('google_scholar_url'),
+        'research_interests':author.get('research_interests'),
+        'photo_url':author.get('photo_url'),
+    })
+    db.link_vfstr_author_profile(author['id'],faculty_id)
     return faculty_id
+
+def current_faculty_ids():
+    return db.current_vfstr_faculty_ids(OFFICIAL_SOURCE_NAME)
 
 
 def list_authors(search='', department='', school='', designation='', research_area='', has_google_scholar=None, has_scopus=None, data_status='', sort='name_az', page=1, page_size=24):
@@ -195,17 +221,32 @@ def list_authors(search='', department='', school='', designation='', research_a
     page=max(1,page)
     page_size=min(max(1,page_size),100)
     rows,total=db.vfstr_authors(search=search,department=department,school=school,designation=designation,research_area=research_area,has_google_scholar=has_google_scholar,has_scopus=has_scopus,data_status=data_status,sort=sort,limit=page_size,offset=(page-1)*page_size)
-    # Directory cards show live metrics only. The imported VFSTR spreadsheet
-    # remains available as a historical snapshot on the faculty profile.
+    # Directory cards show live metrics only. Imported spreadsheet metrics
+    # remain available as historical snapshots on faculty profiles.
     for author in rows:
         author['google_scholar_citations']=None
         author['google_scholar_h_index']=None
         author['google_scholar_i10']=None
+        author['google_scholar_metrics_at']=None
         author['scopus_citations']=None
         author['scopus_h_index']=None
+        author['scopus_metrics_at']=None
+        author['google_scholar_sync_status']=None
+        author['google_scholar_sync_message']=None
+        author['google_scholar_last_attempt_at']=None
+        author['scopus_sync_status']=None
+        author['scopus_sync_message']=None
+        author['scopus_last_attempt_at']=None
         faculty_id=author.get('faculty_id')
         if not faculty_id:
             continue
+        sync_statuses=db.latest_sync_statuses(faculty_id)
+        for source, prefix in (('google_scholar','google_scholar'),('scopus_search','scopus')):
+            sync=sync_statuses.get(source)
+            if sync:
+                author[f'{prefix}_sync_status']=sync['status']
+                author[f'{prefix}_sync_message']=sync['message']
+                author[f'{prefix}_last_attempt_at']=sync['synced_at']
         latest={metric['source']:metric for metric in db.latest_metrics(faculty_id)
                 if metric.get('status')=='ok'}
         scholar=latest.get('google_scholar')
@@ -246,17 +287,31 @@ def refresh_from_provider(provider):
             'unparsed_cards':getattr(provider,'unparsed_cards',0),'error_message':str(error),
         }
     updated=0
+    profiles_linked=0
     failures=[]
+    ids_by_source={}
+    failed_sources=set()
     for record in records:
+        source=record.get('source') or ''
         try:
-            upsert_verified_author(record)
+            author_id=upsert_verified_author(record)
             updated+=1
+            ids_by_source.setdefault(source,[]).append(author_id)
+            if open_profile(author_id):
+                profiles_linked+=1
+            else:
+                raise DirectorySourceError('Verified directory profile could not be opened.')
         except Exception as error:
+            failed_sources.add(source)
             failures.append({'name':record.get('name') or 'Name unavailable','error':str(error)})
+    for source,author_ids in ids_by_source.items():
+        if source and source not in failed_sources:
+            db.set_vfstr_roster_current(source,author_ids)
     return {
         'status':'partial' if failures else 'ok',
         'records_found':len(records),
         'updated':updated,
+        'profiles_linked':profiles_linked,
         'failed_records':failures,
         'unparsed_cards':getattr(provider,'unparsed_cards',0),
         'error_message':None,

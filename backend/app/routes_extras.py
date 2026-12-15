@@ -117,8 +117,18 @@ def run_scheduled_sync(x_scheduler_secret: str = Header(default='', alias='X-Sch
         logger.exception('Scheduled VFSTR roster refresh crashed')
         roster = {'status': 'error', 'error_message': str(error), 'updated': 0}
 
-    outcome = batch.sync_many(actor='external_scheduler', kind='scheduled_sync')
-    return {'status': 'ok' if outcome['status'] == 'ok' and roster['status'] != 'error' else 'partial',
+    try:
+        outcome = batch.sync_many(
+            faculty_ids=vfstr_authors.current_faculty_ids(),
+            actor='external_scheduler',
+            kind='scheduled_sync',
+        )
+    except RuntimeError as error:
+        raise HTTPException(409,str(error))
+    run_status='ok' if outcome['status']=='ok' and roster['status']=='ok' else 'partial'
+    if outcome['status'] in {'error','skipped'} or roster['status']=='error':
+        run_status='error' if outcome['status']=='error' else 'partial'
+    return {'status': run_status,
             'roster': roster,
             'batch': outcome}
 
