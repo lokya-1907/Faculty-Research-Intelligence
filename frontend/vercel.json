@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://research-pulse-v158.onrender.com/api/$1" },
+    { "source": "/api/(.*)", "destination": "https://faculty-research-intelligence-3.onrender.com/api/$1" },
     { "source": "/(.*)", "destination": "/" }
   ]
 }
