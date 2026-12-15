@@ -1,0 +1,37 @@
+backend/.env
+.env
+.env.*
+.vercel/
+
+# Local runtime data
+data/
+logs/
+backups/
+backend/data/
+backend/logs/
+backend/backups/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Local build and test output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+**/__pycache__/
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.venv/
+venv/
+
+# Local credentials and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
