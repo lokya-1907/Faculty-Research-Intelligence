@@ -225,6 +225,39 @@ def test_chat_reports_provider_failure_for_general_question(chat_client, monkeyp
     assert 'test-api-key' not in response.text
 
 
+def test_chat_logs_provider_http_status_without_logging_response_body(chat_client, monkeypatch, caplog):
+    monkeypatch.setattr(config.settings, 'ai_api_key', 'test-api-key')
+
+    class FailingResponse:
+        def raise_for_status(self):
+            request = chatbot.httpx.Request('POST', 'https://provider.example/v1/chat/completions')
+            response = chatbot.httpx.Response(
+                403,
+                request=request,
+                text='provider details must not be logged',
+            )
+            raise chatbot.httpx.HTTPStatusError('forbidden', request=request, response=response)
+
+    class FailingClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, *args, **kwargs):
+            return FailingResponse()
+
+    monkeypatch.setattr(chatbot.httpx, 'AsyncClient', lambda **kwargs: FailingClient())
+
+    response = chat_client.post('/api/v1/chat', json={'message': 'Explain recursion in programming.'})
+
+    assert response.status_code == 503
+    assert 'HTTP 403' in caplog.text
+    assert 'provider details must not be logged' not in caplog.text
+    assert 'test-api-key' not in caplog.text
+
+
 def test_chat_validates_request_and_history_roles(chat_client):
     blank = chat_client.post('/api/v1/chat', json={'message': '   '})
     invalid_history = chat_client.post('/api/v1/chat', json={

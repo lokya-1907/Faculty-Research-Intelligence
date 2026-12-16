@@ -450,6 +450,9 @@ async def _call_ai(question, history, evidence, researchpulse):
         if not isinstance(reply, str) or not reply.strip():
             raise ValueError('The AI provider returned an empty reply.')
         return reply.strip()
+    except httpx.HTTPStatusError as error:
+        logger.warning('AI provider request failed: HTTP %s', error.response.status_code)
+        raise AIProviderError('The AI provider is unavailable or returned an invalid response.') from error
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
         logger.warning('AI provider request failed: %s', type(error).__name__)
         raise AIProviderError('The AI provider is unavailable or returned an invalid response.') from error
