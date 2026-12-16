@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from app.core.config import settings
 from app.models.schemas import FacultySearchRequest, FacultyCandidate, FacultyProfile, SearchHistoryItem, SyncResponse, ScopusSearchPublication, VFSTRAuthor, VFSTRAuthorPage, VFSTRDepartments, VFSTRAuthorRefreshResult, LoginRequest, LoginResponse, ChatRequest, ChatResponse
@@ -26,39 +27,68 @@ except OSError:
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s',handlers=_log_handlers)
 logging.getLogger('httpx').setLevel(logging.WARNING)
 
+def run_sync_once():
+    try:
+        provider=vfstr_authors.OfficialVFSTRCSERosterProvider()
+        roster=vfstr_authors.refresh_from_provider(provider)
+        if roster['status']=='error':
+            logger.warning('Scheduled VFSTR roster refresh failed: %s', roster['error_message'])
+        else:
+            logger.info('Scheduled VFSTR roster refresh completed: %s updated.', roster['updated'])
+
+        outcome=batch.sync_many(
+            faculty_ids=vfstr_authors.current_faculty_ids(),
+            actor='scheduler',
+            kind='scheduled_sync',
+        )
+        if outcome['failed'] or outcome['partial']:
+            logger.warning(
+                'Scheduled synchronization finished: %s succeeded, %s partial, %s failed, %s skipped of %s.',
+                outcome['succeeded'],outcome['partial'],outcome['failed'],outcome['skipped'],outcome['requested'],
+            )
+        else:
+            logger.info(
+                'Scheduled synchronization finished: %s succeeded, %s skipped of %s.',
+                outcome['succeeded'],outcome['skipped'],outcome['requested'],
+            )
+    except Exception:
+        logger.exception('Scheduled synchronization failed.')
+
+
+def sync_is_stale():
+    """Detect a missing or overdue cron run so live metrics self-recover."""
+    runs=extras_db.sync_runs(limit=1)
+    if not runs:
+        return True
+    latest=runs[0]
+    timestamp=latest.get('finished_at') or latest.get('started_at')
+    if not timestamp:
+        return True
+    try:
+        completed=datetime.fromisoformat(timestamp.replace('Z','+00:00'))
+    except (TypeError,ValueError):
+        return True
+    if completed.tzinfo is None:
+        completed=completed.replace(tzinfo=timezone.utc)
+    stale_after=max(12,settings.sync_interval_hours*2)
+    return datetime.now(timezone.utc)-completed > timedelta(hours=stale_after)
+
+
 async def periodic_sync():
     # Run once at startup, then at the configured cadence.
-    async def run_once():
-        try:
-            provider=vfstr_authors.OfficialVFSTRCSERosterProvider()
-            roster=vfstr_authors.refresh_from_provider(provider)
-            if roster['status']=='error':
-                logger.warning('Scheduled VFSTR roster refresh failed: %s', roster['error_message'])
-            else:
-                logger.info('Scheduled VFSTR roster refresh completed: %s updated.', roster['updated'])
-
-            outcome=batch.sync_many(
-                faculty_ids=vfstr_authors.current_faculty_ids(),
-                actor='scheduler',
-                kind='scheduled_sync',
-            )
-            if outcome['failed'] or outcome['partial']:
-                logger.warning(
-                    'Scheduled synchronization finished: %s succeeded, %s partial, %s failed, %s skipped of %s.',
-                    outcome['succeeded'],outcome['partial'],outcome['failed'],outcome['skipped'],outcome['requested'],
-                )
-            else:
-                logger.info(
-                    'Scheduled synchronization finished: %s succeeded, %s skipped of %s.',
-                    outcome['succeeded'],outcome['skipped'],outcome['requested'],
-                )
-        except Exception:
-            logger.exception('Scheduled synchronization failed.')
-
-    await run_once()
+    await asyncio.to_thread(run_sync_once)
     while True:
         await asyncio.sleep(max(1, settings.sync_interval_hours) * 3600)
-        await run_once()
+        await asyncio.to_thread(run_sync_once)
+
+
+async def sync_recovery_loop():
+    """Fallback for a missing Render Cron service or a fresh database after restart."""
+    while True:
+        if sync_is_stale():
+            logger.warning('No recent metrics synchronization was recorded; starting a recovery sync.')
+            await asyncio.to_thread(run_sync_once)
+        await asyncio.sleep(30 * 60)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -66,6 +96,8 @@ async def lifespan(app):
     tasks=[]
     if settings.sync_scheduler_enabled:
         tasks.append(asyncio.create_task(periodic_sync()))
+    else:
+        tasks.append(asyncio.create_task(sync_recovery_loop()))
     if settings.backup_scheduler_enabled:
         tasks.append(asyncio.create_task(maintenance.periodic_backup()))
     if not tasks:
