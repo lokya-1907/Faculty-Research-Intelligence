@@ -185,6 +185,27 @@ def test_background_batch_runs_and_records_run(client, monkeypatch):
     assert status['runs'][0]['succeeded'] == 1
 
 
+def test_batch_status_reads_active_run_before_latest_runs(monkeypatch):
+    observed = {'active_checked': False}
+    monkeypatch.setitem(batch._active, 'running', False)
+    monkeypatch.setitem(batch._active, 'run_id', None)
+
+    def active_sync_run():
+        observed['active_checked'] = True
+        return None
+
+    def sync_runs(limit=10):
+        return [{'status': 'ok' if observed['active_checked'] else 'running'}]
+
+    monkeypatch.setattr(batch.extras_db, 'active_sync_run', active_sync_run)
+    monkeypatch.setattr(batch.extras_db, 'sync_runs', sync_runs)
+
+    status = batch.batch_status()
+
+    assert status['running'] is False
+    assert status['runs'][0]['status'] == 'ok'
+
+
 def test_second_concurrent_batch_is_rejected(client, monkeypatch):
     faculty_id, _ = _seed()
     release = threading.Event()

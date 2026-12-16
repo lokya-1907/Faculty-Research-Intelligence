@@ -160,8 +160,8 @@ def sync_many_background(faculty_ids=None, only_with_scholar=False,
 
 
 def batch_status():
-    runs = extras_db.sync_runs(limit=10)
     active=extras_db.active_sync_run()
+    runs = extras_db.sync_runs(limit=10)
     return {
         'running': _active['running'] or bool(active),
         'run_id': _active['run_id'] or (active['id'] if active else None),
