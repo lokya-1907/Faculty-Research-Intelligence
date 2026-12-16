@@ -95,6 +95,9 @@ async def periodic_sync():
 
 async def sync_recovery_loop():
     """Fallback for a missing Render Cron service or a fresh database after restart."""
+    # Let the app finish starting before a recovery sync competes with an
+    # externally triggered scheduled sync during startup.
+    await asyncio.sleep(5)
     while True:
         if sync_is_stale():
             logger.warning('No recent metrics synchronization was recorded; starting a recovery sync.')
