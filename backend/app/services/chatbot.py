@@ -458,7 +458,7 @@ async def _call_ai(question, history):
     if settings.ai_base_url.startswith('https://generativelanguage.googleapis.com/'):
         request_payload['reasoning_effort'] = 'low'
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
             response = await client.post(
                 endpoint,
                 headers={'Authorization': f'Bearer {settings.ai_api_key}'},
