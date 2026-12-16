@@ -157,8 +157,27 @@ def test_chat_requires_ai_key_for_general_questions(chat_client):
     assert 'AI_API_KEY' in response.json()['detail']
 
 
-def test_chat_calls_configured_ai_provider_without_exposing_key(chat_client, monkeypatch):
+@pytest.mark.parametrize(
+    ('base_url', 'model', 'expected_reasoning_effort'),
+    [
+        ('https://provider.example/v1', 'test-model', None),
+        (
+            'https://generativelanguage.googleapis.com/v1beta/openai',
+            'gemini-3.8-flash',
+            'low',
+        ),
+    ],
+)
+def test_chat_calls_configured_ai_provider_without_exposing_key(
+    chat_client,
+    monkeypatch,
+    base_url,
+    model,
+    expected_reasoning_effort,
+):
     monkeypatch.setattr(config.settings, 'ai_api_key', 'test-api-key')
+    monkeypatch.setattr(config.settings, 'ai_base_url', base_url)
+    monkeypatch.setattr(config.settings, 'ai_model', model)
     captured = {}
 
     class FakeResponse:
@@ -186,8 +205,12 @@ def test_chat_calls_configured_ai_provider_without_exposing_key(chat_client, mon
     assert response.status_code == 200
     assert response.json()['type'] == 'general'
     assert response.json()['reply'].startswith('Recursion')
-    assert captured['url'] == 'https://provider.example/v1/chat/completions'
-    assert captured['payload']['model'] == 'test-model'
+    assert captured['url'] == f'{base_url}/chat/completions'
+    assert captured['payload']['model'] == model
+    if expected_reasoning_effort:
+        assert captured['payload']['reasoning_effort'] == expected_reasoning_effort
+    else:
+        assert 'reasoning_effort' not in captured['payload']
     assert captured['headers']['Authorization'] == 'Bearer test-api-key'
 
 

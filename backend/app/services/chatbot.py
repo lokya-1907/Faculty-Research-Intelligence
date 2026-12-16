@@ -453,17 +453,20 @@ async def _call_ai(question, history, evidence, researchpulse):
     endpoint = settings.ai_base_url
     if not endpoint.endswith('/chat/completions'):
         endpoint += '/chat/completions'
+    request_payload = {
+        'model': settings.ai_model,
+        'messages': messages,
+        'temperature': 0.2,
+        'max_tokens': 700,
+    }
+    if settings.ai_base_url.startswith('https://generativelanguage.googleapis.com/'):
+        request_payload['reasoning_effort'] = 'low'
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
             response = await client.post(
                 endpoint,
                 headers={'Authorization': f'Bearer {settings.ai_api_key}'},
-                json={
-                    'model': settings.ai_model,
-                    'messages': messages,
-                    'temperature': 0.2,
-                    'max_tokens': 700,
-                },
+                json=request_payload,
             )
         response.raise_for_status()
         data = response.json()
