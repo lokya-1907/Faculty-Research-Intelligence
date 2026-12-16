@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -13,6 +14,16 @@ def as_bool(name: str, default: bool) -> bool:
         return default
 
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def resolve_ai_model(value: str) -> str:
+    model = value.strip()
+    if model == "gemini-3.8-flash":
+        logging.getLogger(__name__).warning(
+            "AI_MODEL gemini-3.8-flash is unsupported; using gemini-2.5-flash"
+        )
+        return "gemini-2.5-flash"
+    return model or "gemini-2.5-flash"
 
 
 class Settings:
@@ -93,7 +104,7 @@ class Settings:
 
     # Optional OpenAI-compatible chat provider
     ai_api_key = os.getenv("AI_API_KEY", "").strip()
-    ai_model = os.getenv("AI_MODEL", "gemini-3.8-flash").strip()
+    ai_model = resolve_ai_model(os.getenv("AI_MODEL", ""))
     ai_base_url = os.getenv(
         "AI_BASE_URL",
         "https://generativelanguage.googleapis.com/v1beta/openai",

@@ -6,6 +6,18 @@ from app.services import chatbot, db, rate_limit
 from app.main import app
 
 
+@pytest.mark.parametrize(
+    ('configured', 'expected'),
+    [
+        ('', 'gemini-2.5-flash'),
+        ('gemini-3.8-flash', 'gemini-2.5-flash'),
+        ('gemini-2.5-pro', 'gemini-2.5-pro'),
+    ],
+)
+def test_ai_model_configuration_uses_supported_default_and_legacy_alias(configured, expected):
+    assert config.resolve_ai_model(configured) == expected
+
+
 @pytest.fixture
 def chat_client(tmp_path, monkeypatch):
     monkeypatch.setattr(config.settings, 'database_path', str(tmp_path / 'chat.db'))
