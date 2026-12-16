@@ -76,6 +76,25 @@ def test_chat_matches_artificial_intelligence_to_ai_acronym_without_substring_fa
     assert 'Dr. Training Researcher' not in response.json()['reply']
 
 
+def test_research_answers_stay_grounded_when_ai_provider_is_configured(chat_client, monkeypatch):
+    _seed_author('fac_ai', 'vfstr_ai', 'Dr. AI Researcher', ['AI in cybersecurity'])
+    monkeypatch.setattr(config.settings, 'ai_api_key', 'test-api-key')
+
+    async def hallucinating_provider(*args, **kwargs):
+        return 'Dr. Invented Faculty researches AI.'
+
+    monkeypatch.setattr(chatbot, '_call_ai', hallucinating_provider)
+
+    response = chat_client.post('/api/v1/chat', json={
+        'message': 'Who is researching cybersecurity at VFSTR?',
+    })
+
+    assert response.status_code == 200
+    assert 'Dr. AI Researcher' in response.json()['reply']
+    assert 'Dr. Invented Faculty' not in response.json()['reply']
+    assert response.json()['type'] == 'researchpulse'
+
+
 def test_chat_ranks_only_available_live_metrics(chat_client):
     _seed_author('fac_high', 'vfstr_high', 'Dr. High Citations', scholar={'citations': 58, 'h_index': 6, 'i10_index': 3})
     _seed_author('fac_low', 'vfstr_low', 'Dr. Lower Citations', scholar={'citations': 24, 'h_index': 3})
