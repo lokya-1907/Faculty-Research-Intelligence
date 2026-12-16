@@ -93,10 +93,11 @@ async def sync_recovery_loop():
 @asynccontextmanager
 async def lifespan(app):
     db.init_db()
+    extras_db.init_extras_db()
     tasks=[]
     if settings.sync_scheduler_enabled:
         tasks.append(asyncio.create_task(periodic_sync()))
-    else:
+    elif settings.auth_required:
         tasks.append(asyncio.create_task(sync_recovery_loop()))
     if settings.backup_scheduler_enabled:
         tasks.append(asyncio.create_task(maintenance.periodic_backup()))
@@ -297,3 +298,4 @@ def get_vfstr_author(author_id: str):
     if not author:
         raise HTTPException(404,'Verified VFSTR author not found.')
     return author
+
