@@ -274,7 +274,6 @@ function AnalyticsPanel({ apiFetch, openProfile }) {
   const [sort, setSort] = useState('scopus_citations');
   const [department, setDepartment] = useState('');
   const [ranking, setRanking] = useState(null);
-  const [cohort, setCohort] = useState(null);
   const [compareIds, setCompareIds] = useState('');
   const [comparison, setComparison] = useState(null);
   const [error, setError] = useState('');
@@ -286,13 +285,9 @@ function AnalyticsPanel({ apiFetch, openProfile }) {
     try {
       const query = new URLSearchParams({ sort, limit: '25' });
       if (department) query.set('department', department);
-      const [rankingResponse, cohortResponse] = await Promise.all([
-        apiFetch('/api/v1/analytics/ranking?' + query),
-        apiFetch('/api/v1/analytics/cohort' + (department ? '?department=' + encodeURIComponent(department) : '')),
-      ]);
+      const rankingResponse = await apiFetch('/api/v1/analytics/ranking?' + query);
       if (!rankingResponse.ok) throw new Error((await rankingResponse.json()).detail || 'Ranking failed.');
       setRanking(await rankingResponse.json());
-      setCohort(cohortResponse.ok ? await cohortResponse.json() : null);
     } catch (loadError) {
       setError(loadError.message);
     } finally {
@@ -347,28 +342,6 @@ function AnalyticsPanel({ apiFetch, openProfile }) {
       </div>}
       {ranking && <p className="extras-note">{ranking.note}</p>}
     </article>
-
-    {cohort && <article className="extras-card">
-      <span className="label">COHORT DISTRIBUTION</span>
-      <h3>Median, spread and coverage per metric</h3>
-      <table className="extras-table">
-        <thead><tr><th>Metric</th><th>Reported</th><th>Missing</th><th>Median</th><th>Average</th><th>Min</th><th>Max</th></tr></thead>
-        <tbody>
-          {Object.entries(cohort.metrics).map(([key, stats]) => (
-            <tr key={key}>
-              <td>{METRIC_LABELS[key] || key}</td>
-              <td>{stats.reported}</td>
-              <td>{stats.missing}</td>
-              <td>{stats.median ?? '—'}</td>
-              <td>{stats.average ?? '—'}</td>
-              <td>{stats.min ?? '—'}</td>
-              <td>{stats.max ?? '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="extras-note">Missing values are counted separately and never treated as zero.</p>
-    </article>}
 
     <article className="extras-card">
       <span className="label">SIDE-BY-SIDE COMPARISON</span>
