@@ -27,15 +27,13 @@ Run `powershell -ExecutionPolicy Bypass -File backend/scripts/backup_database.ps
 ## ResearchPulse AI Assistant
 The authenticated workspace includes a floating ResearchPulse AI Assistant. Its `/api/v1/chat` endpoint uses the existing faculty and metric services for fixed, read-only retrieval; the model never receives database access or executes SQL. ResearchPulse answers cite verified directory, current-metric, or historical-snapshot records. Missing values are reported as unavailable. Chat history stays in the current browser session and is not written to the database.
 
-The backend sends general questions and limited retrieved context to an OpenAI-compatible chat-completions API. The default provider is Google Gemini (`gemini-2.5-flash`). No key is included in the repository. To enable AI answers, add these environment variables to the **Render web service** (Render Dashboard → service → Environment) and redeploy:
+The backend sends general questions and limited retrieved context to an OpenAI-compatible chat-completions API. The default provider is Google Gemini (`gemini-3.8-flash`). No key is included in the repository. To enable AI answers, add these environment variables to the **Render web service** (Render Dashboard → service → Environment) and redeploy:
 
 ```text
 AI_API_KEY=<your Gemini API key>
-AI_MODEL=gemini-2.5-flash
+AI_MODEL=gemini-3.8-flash
 AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 ```
-
-If Render already has the previously documented `AI_MODEL=gemini-3.8-flash`, the backend maps that unsupported identifier to `gemini-2.5-flash`.
 
 For another OpenAI-compatible provider, set `AI_API_KEY`, `AI_MODEL`, and `AI_BASE_URL` to that provider's values. Keep all credentials on the backend; do not add them to Vercel or `VITE_*` variables. With no AI key, database-backed ResearchPulse questions still use verified stored data, while general questions show a clear configuration message. Requests are authenticated using the existing session middleware and limited to 20 per minute per user.
 

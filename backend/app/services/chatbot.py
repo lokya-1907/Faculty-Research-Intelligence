@@ -406,6 +406,27 @@ def _history_messages(history):
     return messages
 
 
+def _provider_error_category(response):
+    try:
+        payload = response.json()
+    except ValueError:
+        return 'unknown'
+    error = payload.get('error') if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return 'unknown'
+    message = str(error.get('message') or '').casefold()
+    status = str(error.get('status') or '').casefold()
+    if 'quota' in message or 'rate limit' in message:
+        return 'rate_limited'
+    if any(term in message for term in ('api key', 'unauthorized', 'permission denied', 'forbidden')):
+        return 'credentials_or_permissions'
+    if 'model' in message and ('not found' in message or 'not supported' in message):
+        return 'model_unavailable'
+    if 'not found' in message or status == 'not_found':
+        return 'endpoint_not_found'
+    return 'unknown'
+
+
 async def _call_ai(question, history, evidence, researchpulse):
     if not settings.ai_api_key:
         raise AIConfigurationError(
@@ -451,7 +472,8 @@ async def _call_ai(question, history, evidence, researchpulse):
             raise ValueError('The AI provider returned an empty reply.')
         return reply.strip()
     except httpx.HTTPStatusError as error:
-        logger.warning('AI provider request failed: HTTP %s', error.response.status_code)
+        category = _provider_error_category(error.response)
+        logger.warning('AI provider request failed: HTTP %s (%s)', error.response.status_code, category)
         raise AIProviderError('The AI provider is unavailable or returned an invalid response.') from error
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
         logger.warning('AI provider request failed: %s', type(error).__name__)

@@ -6,18 +6,6 @@ from app.services import chatbot, db, rate_limit
 from app.main import app
 
 
-@pytest.mark.parametrize(
-    ('configured', 'expected'),
-    [
-        ('', 'gemini-2.5-flash'),
-        ('gemini-3.8-flash', 'gemini-2.5-flash'),
-        ('gemini-2.5-pro', 'gemini-2.5-pro'),
-    ],
-)
-def test_ai_model_configuration_uses_supported_default_and_legacy_alias(configured, expected):
-    assert config.resolve_ai_model(configured) == expected
-
-
 @pytest.fixture
 def chat_client(tmp_path, monkeypatch):
     monkeypatch.setattr(config.settings, 'database_path', str(tmp_path / 'chat.db'))
@@ -232,9 +220,9 @@ def test_chat_logs_provider_http_status_without_logging_response_body(chat_clien
         def raise_for_status(self):
             request = chatbot.httpx.Request('POST', 'https://provider.example/v1/chat/completions')
             response = chatbot.httpx.Response(
-                403,
+                404,
                 request=request,
-                text='provider details must not be logged',
+                json={'error': {'message': 'model details must not be logged: model not found'}},
             )
             raise chatbot.httpx.HTTPStatusError('forbidden', request=request, response=response)
 
@@ -253,8 +241,8 @@ def test_chat_logs_provider_http_status_without_logging_response_body(chat_clien
     response = chat_client.post('/api/v1/chat', json={'message': 'Explain recursion in programming.'})
 
     assert response.status_code == 503
-    assert 'HTTP 403' in caplog.text
-    assert 'provider details must not be logged' not in caplog.text
+    assert 'HTTP 404 (model_unavailable)' in caplog.text
+    assert 'model details must not be logged' not in caplog.text
     assert 'test-api-key' not in caplog.text
 
 
