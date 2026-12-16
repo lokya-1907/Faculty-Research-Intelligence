@@ -26,7 +26,29 @@ function App(){
  useEffect(()=>{loadHealth();loadHistory();loadAuthorCount();const route=()=>{const path=window.location.pathname.replace(/^\//,'');return path==='authors'?'authors':EXTRA_PAGES.has(path)?path:'search'};const onPopState=()=>setPage(route());setPage(route());window.addEventListener('popstate',onPopState);return()=>window.removeEventListener('popstate',onPopState)},[]);
  useEffect(()=>{window.scrollTo(0,0)},[page]);
  useEffect(()=>{if(page!=='profile'||!profile)return;const id=setInterval(async()=>{try{const r=await fetch(API+'/api/v1/faculty/'+profile.id);if(r.ok)setProfile(await r.json())}catch{}},60000);return()=>clearInterval(id)},[page,profile?.id]);
- useEffect(()=>{if(page!=='authors')return;let cancelled=false;const load=async()=>{setAuthorsLoading(true);setAuthorsError('');try{const params=new URLSearchParams({search:authorSearch,department:authorDepartment,school:authorSchool,designation:authorDesignation,research_area:authorResearchArea,sort:authorSort,page:String(authorPage),page_size:String(authorPageSize)});if(authorHasScholar)params.set('has_google_scholar',authorHasScholar);if(authorHasScopus)params.set('has_scopus',authorHasScopus);if(authorDataStatus)params.set('data_status',authorDataStatus);const [listResponse,departmentResponse]=await Promise.all([fetch(API+'/api/v1/authors?'+params),fetch(API+'/api/v1/authors/departments')]);if(!listResponse.ok)throw new Error((await listResponse.json()).detail||'Could not load the VFSTR directory.');const list=await listResponse.json();if(cancelled)return;setAuthors(list.authors);setAuthorTotal(list.total);setAuthorCount(list.total);if(departmentResponse.ok){const facets=await departmentResponse.json();setDepartments(facets.departments||[]);setSchools(facets.schools||[]);setDesignations(facets.designations||[]);setResearchAreas(facets.research_areas||[])}}catch(e){if(!cancelled)setAuthorsError(e.message)}finally{if(!cancelled)setAuthorsLoading(false)}};load();return()=>{cancelled=true}},[page,authorSearch,authorDepartment,authorSchool,authorDesignation,authorResearchArea,authorHasScholar,authorHasScopus,authorDataStatus,authorSort,authorPage,authorPageSize,directoryRevision]);
+ useEffect(()=>{
+  if(page!=='authors')return;
+  let cancelled=false;
+  const load=async(quiet=false)=>{
+   if(!quiet){setAuthorsLoading(true);setAuthorsError('')}
+   try{
+    const params=new URLSearchParams({search:authorSearch,department:authorDepartment,school:authorSchool,designation:authorDesignation,research_area:authorResearchArea,sort:authorSort,page:String(authorPage),page_size:String(authorPageSize)});
+    if(authorHasScholar)params.set('has_google_scholar',authorHasScholar);
+    if(authorHasScopus)params.set('has_scopus',authorHasScopus);
+    if(authorDataStatus)params.set('data_status',authorDataStatus);
+    const [listResponse,departmentResponse]=await Promise.all([fetch(API+'/api/v1/authors?'+params),fetch(API+'/api/v1/authors/departments')]);
+    if(!listResponse.ok)throw new Error((await listResponse.json()).detail||'Could not load the VFSTR directory.');
+    const list=await listResponse.json();
+    if(cancelled)return;
+    setAuthors(list.authors);setAuthorTotal(list.total);setAuthorCount(list.total);setAuthorsError('');
+    if(departmentResponse.ok){const facets=await departmentResponse.json();setDepartments(facets.departments||[]);setSchools(facets.schools||[]);setDesignations(facets.designations||[]);setResearchAreas(facets.research_areas||[])}
+   }catch(e){if(!cancelled)setAuthorsError(e.message)}
+   finally{if(!cancelled&&!quiet)setAuthorsLoading(false)}
+  };
+  load();
+  const timer=setInterval(()=>load(true),60_000);
+  return()=>{cancelled=true;clearInterval(timer)}
+ },[page,authorSearch,authorDepartment,authorSchool,authorDesignation,authorResearchArea,authorHasScholar,authorHasScopus,authorDataStatus,authorSort,authorPage,authorPageSize,directoryRevision]);
  const refreshAuthors=async()=>{setAuthorRefreshBusy(true);setAuthorRefreshReport(null);try{const response=await fetch(API+'/api/v1/authors/refresh',{method:'POST'});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Official VFSTR directory refresh failed.');setAuthorRefreshReport(result);setAuthorCount(result.author_count);setDirectoryRevision(value=>value+1)}catch(refreshError){setAuthorRefreshReport({status:'error',error_message:refreshError.message,updated:0,failed_records:[]})}finally{setAuthorRefreshBusy(false)}};
  const search=async e=>{e?.preventDefault();if(!lastName.trim())return;const name=firstName.trim()?`${lastName.trim()}, ${firstName.trim()}`:lastName.trim();setLoading(true);setError('');setPublications([]);try{const r=await fetch(API+'/api/v1/faculty/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,institution,department:''})});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Scopus publication search failed.');setPublications(data);if(!data.length)setError('No matching Scopus publications were returned. Check the spelling or broaden/remove the affiliation.')}catch(e){setError(e.message)}finally{setLoading(false)}};
  const openHistory=async id=>{setLoading(true);try{const r=await fetch(API+'/api/v1/faculty/'+id);if(!r.ok)throw new Error('Profile not found');setProfile(await r.json());setPage('profile')}catch(e){setError(e.message)}finally{setLoading(false)}};
@@ -207,3 +229,4 @@ function ConnectionCard({profile,updateConnections}){const [url,setUrl]=useState
 function HistoryPage({items,open,remove,clear}){return <section className="history"><div className="section-head"><div><span className="label">SEARCH HISTORY</span><h2>Previously searched faculty</h2><p>Profiles are retained so you can reopen them without repeating the lookup.</p></div>{items.length>0&&<button className="danger" onClick={clear}><Trash2 size={15}/>Clear all</button>}</div>{!items.length?<div className="empty large"><History size={38}/><h3>No searches yet</h3><p>Faculty profiles you open will appear here.</p></div>:<div className="history-list">{items.map(x=><div className="history-item" key={x.id}><div className="history-avatar">{x.faculty_name.split(' ').map(y=>y[0]).slice(0,2).join('')}</div><div><strong>{x.faculty_name}</strong><span><Building2 size={13}/>{x.institution}</span><small><Clock3 size={12}/>{new Date(x.searched_at).toLocaleString()}</small></div><div className="history-actions"><button onClick={()=>open(x.faculty_id)}>View profile <ChevronRight size={15}/></button><button className="icon-danger" title="Delete" onClick={()=>remove(x.id)}><Trash2 size={15}/></button></div></div>)}</div>}</section>}
 createRoot(document.getElementById('root')).render(<App/>);
 export {App};
+
