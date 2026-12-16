@@ -35,6 +35,15 @@ def run_sync_once():
             logger.warning('Scheduled VFSTR roster refresh failed: %s', roster['error_message'])
         else:
             logger.info('Scheduled VFSTR roster refresh completed: %s updated.', roster['updated'])
+            if vfstr_cse_metrics.latest_import_report() is None:
+                try:
+                    imported=vfstr_cse_metrics.import_april_2026_metrics()
+                    logger.info(
+                        'Restored VFSTR source links and historical snapshot: %s of %s rows matched.',
+                        imported['imported_count'],imported['spreadsheet_record_count'],
+                    )
+                except vfstr_cse_metrics.SpreadsheetImportError as error:
+                    logger.warning('VFSTR snapshot restore failed; continuing with live sync: %s',error)
 
         outcome=batch.sync_many(
             faculty_ids=vfstr_authors.current_faculty_ids(),
@@ -57,6 +66,8 @@ def run_sync_once():
 
 def sync_is_stale():
     """Detect a missing or overdue cron run so live metrics self-recover."""
+    if vfstr_cse_metrics.latest_import_report() is None:
+        return True
     runs=extras_db.sync_runs(limit=1)
     if not runs:
         return True
