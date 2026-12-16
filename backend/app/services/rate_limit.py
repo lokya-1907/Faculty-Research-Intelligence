@@ -59,11 +59,12 @@ metrics_import_limit = RateLimit('VFSTR metrics import', max_calls=3, window_sec
 directory_refresh_limit = RateLimit('VFSTR directory refresh', max_calls=6, window_seconds=900)
 backup_limit = RateLimit('database backup', max_calls=4, window_seconds=600)
 export_limit = RateLimit('export', max_calls=30, window_seconds=60)
+chat_limit = RateLimit('AI chat', max_calls=20, window_seconds=60)
 
 
 def all_states(key='anonymous'):
     return [limiter.state(key) for limiter in
-            (batch_sync_limit, metrics_import_limit, directory_refresh_limit, backup_limit, export_limit)]
+            (batch_sync_limit, metrics_import_limit, directory_refresh_limit, backup_limit, export_limit, chat_limit)]
 
 
 def reset():

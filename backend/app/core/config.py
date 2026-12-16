@@ -91,6 +91,14 @@ class Settings:
         False,
     )
 
+    # Optional OpenAI-compatible chat provider
+    ai_api_key = os.getenv("AI_API_KEY", "").strip()
+    ai_model = os.getenv("AI_MODEL", "gemini-3.8-flash").strip()
+    ai_base_url = os.getenv(
+        "AI_BASE_URL",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ).rstrip("/")
+
     # Synchronization
     sync_interval_hours = int(
         os.getenv(

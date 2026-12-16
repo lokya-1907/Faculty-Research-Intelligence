@@ -5,6 +5,7 @@ import './styles.css';
 import './metric-overrides.css';
 import './card-redesign.css';
 import { ExtrasNavButtons, ExtrasMobileNavButtons, ExtrasPage } from './extras.jsx';
+import { ResearchPulseChat } from './chatbot.jsx';
 const EXTRA_PAGES = new Set(['exports', 'review', 'analytics', 'operations']);
 // Production must use the same-origin Vercel proxy so a stale VITE_API_URL
 // cannot silently send the app to a different (empty) backend deployment.
@@ -54,7 +55,7 @@ function App(){
     {page==='history'&&<HistoryPage items={history} open={openHistory} remove={remove} clear={clear}/>} 
     {EXTRA_PAGES.has(page)&&<ExtrasPage page={page} navigate={navigate} apiFetch={apiFetch} openProfile={openHistory}/>}
    </main>
-  </div><footer>ResearchPulse · Faculty Research Intelligence · Scopus API integration with source attribution · Google Scholar via linked profile/provider</footer>
+  </div><footer>ResearchPulse · Faculty Research Intelligence · Scopus API integration with source attribution · Google Scholar via linked profile/provider</footer><ResearchPulseChat apiFetch={apiFetch}/>
  </div>
 }
 function AuthorsDirectory({authors,total,departments,schools,designations,researchAreas,search,setSearch,department,setDepartment,school,setSchool,designation,setDesignation,researchArea,setResearchArea,hasScholar,setHasScholar,hasScopus,setHasScopus,dataStatus,setDataStatus,sort,setSort,page,setPage,pageSize,loading,error,openProfile,refresh,refreshBusy,refreshReport}){

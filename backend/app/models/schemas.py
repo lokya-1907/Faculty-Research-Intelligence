@@ -179,6 +179,25 @@ class SyncResponse(BaseModel):
     synced_at: str
     statuses: dict[str, str] = {}
 
+class ChatHistoryMessage(BaseModel):
+    role: Literal['user', 'assistant']
+    content: str = Field(min_length=1, max_length=2000)
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    conversation_history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=12)
+
+class ChatSource(BaseModel):
+    type: str
+    label: str
+    url: Optional[str] = None
+    captured_at: Optional[str] = None
+
+class ChatResponse(BaseModel):
+    reply: str
+    sources: list[ChatSource] = Field(default_factory=list)
+    type: Literal['researchpulse', 'general']
+
 
 # --- Additive models for the optional extended routes (routes_extras.py) ---
 

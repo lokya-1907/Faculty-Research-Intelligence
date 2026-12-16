@@ -24,6 +24,21 @@ The workspace is protected by an expiring signed session token. The local develo
 
 Run `powershell -ExecutionPolicy Bypass -File backend/scripts/backup_database.ps1` to create a timestamped SQLite backup in `backend/backups`. Backend requests are logged with method, path, status, and duration; production deployments should forward these logs to a central monitor.
 
+## ResearchPulse AI Assistant
+The authenticated workspace includes a floating ResearchPulse AI Assistant. Its `/api/v1/chat` endpoint uses the existing faculty and metric services for fixed, read-only retrieval; the model never receives database access or executes SQL. ResearchPulse answers cite verified directory, current-metric, or historical-snapshot records. Missing values are reported as unavailable. Chat history stays in the current browser session and is not written to the database.
+
+The backend sends general questions and limited retrieved context to an OpenAI-compatible chat-completions API. The default provider is Google Gemini (`gemini-3.8-flash`). No key is included in the repository. To enable AI answers, add these environment variables to the **Render web service** (Render Dashboard → service → Environment) and redeploy:
+
+```text
+AI_API_KEY=<your Gemini API key>
+AI_MODEL=gemini-3.8-flash
+AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+```
+
+For another OpenAI-compatible provider, set `AI_API_KEY`, `AI_MODEL`, and `AI_BASE_URL` to that provider's values. Keep all credentials on the backend; do not add them to Vercel or `VITE_*` variables. With no AI key, database-backed ResearchPulse questions still use verified stored data, while general questions show a clear configuration message. Requests are authenticated using the existing session middleware and limited to 20 per minute per user.
+
+**Local test:** run the backend with `AI_API_KEY` unset to test database-backed questions and configuration errors. To test general AI answers, set the three variables in `backend/.env`, restart the backend, sign in, and open the assistant. **Production deploy:** set the variables on Render and deploy the latest backend commit. The frontend needs no new environment variable: it uses the existing API URL configuration, so pushing the UI changes to the Vercel-connected branch triggers its normal build; otherwise run `vercel deploy --prod` from the linked frontend project.
+
 ## Data-source policy
 Scopus Search results are publication records; their `dc:creator` field is not treated as a verified faculty identity, and Search-derived citation values are not official author-profile metrics. Official author resolution requires the appropriate Elsevier API entitlement. Google Scholar does not expose an equivalent public author-data API, so this project uses a provider adapter for a linked public Scholar profile rather than claiming direct official API access.
 

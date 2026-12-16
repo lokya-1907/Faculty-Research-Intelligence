@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
@@ -8,9 +8,9 @@ import os
 import time
 from pathlib import Path
 from app.core.config import settings
-from app.models.schemas import FacultySearchRequest, FacultyCandidate, FacultyProfile, SearchHistoryItem, SyncResponse, ScopusSearchPublication, VFSTRAuthor, VFSTRAuthorPage, VFSTRDepartments, VFSTRAuthorRefreshResult, LoginRequest, LoginResponse
+from app.models.schemas import FacultySearchRequest, FacultyCandidate, FacultyProfile, SearchHistoryItem, SyncResponse, ScopusSearchPublication, VFSTRAuthor, VFSTRAuthorPage, VFSTRDepartments, VFSTRAuthorRefreshResult, LoginRequest, LoginResponse, ChatRequest, ChatResponse
 from app.services import auth, db, service, vfstr_authors, vfstr_cse_metrics
-from app.services import extras_db, http_client
+from app.services import extras_db, http_client, chatbot, rate_limit
 from app.services import maintenance
 from app import routes_extras
 
@@ -125,6 +125,30 @@ def login(request: LoginRequest):
     if not token:
         raise HTTPException(401,'Invalid username or password.')
     return {'access_token':token,'token_type':'bearer','expires_in':settings.auth_session_hours*3600,'username':request.username}
+
+@app.post('/api/v1/chat',response_model=ChatResponse)
+async def chat(request: ChatRequest, http_request: Request):
+    if not request.message.strip():
+        raise HTTPException(422,'Message cannot be blank.')
+    header=http_request.headers.get('Authorization','')
+    token=header[7:] if header.lower().startswith('bearer ') else ''
+    identity=auth.verify_token(token) or {}
+    client_host=http_request.client.host if http_request.client else 'unknown'
+    rate_limit.chat_limit.check(str(identity.get('sub') or client_host))
+    try:
+        return await chatbot.answer(
+            request.message,
+            [message.model_dump() for message in request.conversation_history],
+        )
+    except chatbot.AIConfigurationError as error:
+        raise HTTPException(503,str(error)) from error
+    except chatbot.AIProviderError as error:
+        raise HTTPException(503,str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from error
+    except Exception as error:
+        logger.exception('ResearchPulse chat request failed.')
+        raise HTTPException(503,'ResearchPulse data is temporarily unavailable.') from error
 
 @app.post('/api/v1/faculty/search',response_model=list[ScopusSearchPublication])
 def search(req: FacultySearchRequest):

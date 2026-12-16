@@ -83,10 +83,11 @@ globalThis.document = Object.assign(stubDocument, {
 const entry = fileURLToPath(new URL('../src/main.jsx', import.meta.url));
 const outfile = fileURLToPath(new URL('../src/__smoke_bundle.mjs', import.meta.url));
 
-// The app reads import.meta.env.VITE_API_URL; define it for the render check.
+// Stub all Vite environment access for the Node render check.
 const entrySource = await readFile(entry, 'utf8');
 const patchedEntry = fileURLToPath(new URL('../src/__smoke_entry.jsx', import.meta.url));
-await writeFile(patchedEntry, entrySource.replace('import.meta.env.VITE_API_URL', "'http://127.0.0.1:8000'"));
+const testEnv = "({ DEV: true, PROD: false, VITE_API_URL: 'http://127.0.0.1:8000' })";
+await writeFile(patchedEntry, entrySource.replace(/import\.meta\.env/g, testEnv));
 
 await build({
   input: patchedEntry,
@@ -132,6 +133,9 @@ try {
       if (typeof App !== 'function') throw new Error('App export not found');
       const html = renderToString(React.createElement(App));
       if (!html || html.length < 50) throw new Error('rendered output was empty');
+      if (!html.includes('ResearchPulse AI Assistant') || !html.includes("Hello! I&#x27;m ResearchPulse AI. How can I help you today?")) {
+        throw new Error('chatbot launcher or welcome message was not rendered');
+      }
       rendered += 1;
     } catch (error) {
       failures.push({ route, error: String((error && error.message) || error) });
