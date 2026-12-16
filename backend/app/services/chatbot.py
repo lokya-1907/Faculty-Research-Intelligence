@@ -165,8 +165,8 @@ def _research_terms(question):
         'have', 'has', 'doing', 'that', 'their', 'interest', 'interests', 'area', 'areas',
     }
     terms = [word for word in _normalized(value).split() if len(word) > 1 and word not in ignored]
-    if terms == ['ai']:
-        return ['artificial intelligence', 'machine learning', 'ai']
+    if terms in (['ai'], ['artificial', 'intelligence'], ['machine', 'learning']):
+        return ['artificial intelligence', 'machine learning', 'ai', 'ml']
     if terms == ['cyber', 'security']:
         return ['cybersecurity', 'cyber security']
     return list(dict.fromkeys(terms))
@@ -178,7 +178,10 @@ def _area_matches(author, terms):
         interests = [interests]
     interest_text = _normalized(' '.join(interests))
     department_text = _normalized(author.get('department'))
-    return any(term in interest_text or term in department_text for term in terms)
+    return any(
+        f' {term} ' in f' {interest_text} ' or f' {term} ' in f' {department_text} '
+        for term in terms
+    )
 
 
 def _metric_requested(question):

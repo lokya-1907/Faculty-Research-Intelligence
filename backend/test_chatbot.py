@@ -63,6 +63,19 @@ def test_chat_searches_verified_faculty_research_interests(chat_client):
     assert body['sources'][0]['url'] == 'https://vignan.ac.in/official'
 
 
+def test_chat_matches_artificial_intelligence_to_ai_acronym_without_substring_false_positives(chat_client):
+    _seed_author('fac_ai', 'vfstr_ai', 'Dr. AI Researcher', ['AI in cybersecurity'])
+    _seed_author('fac_training', 'vfstr_training', 'Dr. Training Researcher', ['Training data'])
+
+    response = chat_client.post('/api/v1/chat', json={
+        'message': 'Who are the faculty members working on Artificial Intelligence?',
+    })
+
+    assert response.status_code == 200
+    assert 'Dr. AI Researcher' in response.json()['reply']
+    assert 'Dr. Training Researcher' not in response.json()['reply']
+
+
 def test_chat_ranks_only_available_live_metrics(chat_client):
     _seed_author('fac_high', 'vfstr_high', 'Dr. High Citations', scholar={'citations': 58, 'h_index': 6, 'i10_index': 3})
     _seed_author('fac_low', 'vfstr_low', 'Dr. Lower Citations', scholar={'citations': 24, 'h_index': 3})
