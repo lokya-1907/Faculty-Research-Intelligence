@@ -15,6 +15,7 @@ from app.services.vfstr_authors import OFFICIAL_CSE_URL, VFSTR_INSTITUTION
 SPREADSHEET_URL='https://docs.google.com/spreadsheets/d/1vrMUVpWEywrjn26BJt-xYriscD1AeQfkjMXblvOl5WI/export?format=csv'
 METRICS_DATE='2026-04'
 METRICS_SOURCE='VFSTR CSE Faculty H-index dataset'
+MAPPING_VERSION=2
 TITLE_PATTERN=re.compile(r'^(professor|prof|doctor|dr|mr|mrs|ms)\.?$',re.I)
 
 
@@ -31,6 +32,39 @@ def _tokens(value):
 
 def _normalized_name(value):
     return ''.join(_tokens(value))
+
+
+def _initials_name_match(left,right):
+    """Match unique one-to-one token sets when one source uses initials."""
+    left_tokens=_tokens(left)
+    right_tokens=_tokens(right)
+    if len(left_tokens)<2 or len(left_tokens)!=len(right_tokens):
+        return False
+
+    options=[]
+    for token in left_tokens:
+        matches=[]
+        for index,other in enumerate(right_tokens):
+            if token==other or (len(token)==1 and other.startswith(token)) or (len(other)==1 and token.startswith(other)):
+                matches.append(index)
+        if not matches:
+            return False
+        options.append(matches)
+
+    order=sorted(range(len(options)),key=lambda index:len(options[index]))
+    solutions=[]
+    def visit(position,used):
+        if len(solutions)>1:
+            return
+        if position==len(order):
+            solutions.append(True)
+            return
+        for candidate in options[order[position]]:
+            if candidate not in used:
+                visit(position+1,used|{candidate})
+
+    visit(0,set())
+    return len(solutions)==1
 
 
 def _candidate_score(left,right):
@@ -163,6 +197,16 @@ def _build_mapping(spreadsheet_rows,roster):
             ambiguous.append({'spreadsheet_row':row['_source_row'],'spreadsheet_name':sheet_name,'candidate_official_names':[candidate['name'] for candidate in candidates],'reason':'Multiple verified directory records share the normalized name.'})
             unmatched.append({'spreadsheet_row':row['_source_row'],'spreadsheet_name':sheet_name,'possible_candidates':[candidate['name'] for candidate in candidates]})
             continue
+        initials_candidates=[author for author in roster if _initials_name_match(sheet_name,author['name'])]
+        if len(initials_candidates)==1 and initials_candidates[0]['id'] not in used:
+            official=initials_candidates[0]
+            used.add(official['id'])
+            matched.append({'spreadsheet_row':row['_source_row'],'spreadsheet_name':sheet_name,'official_name':official['name'],'vfstr_author_id':official['id'],'match_method':'unique_initials_token_match','row':row})
+            continue
+        if initials_candidates:
+            ambiguous.append({'spreadsheet_row':row['_source_row'],'spreadsheet_name':sheet_name,'candidate_official_names':[candidate['name'] for candidate in initials_candidates],'reason':'Initial-based name variants are not unique; manual confirmation required.'})
+            unmatched.append({'spreadsheet_row':row['_source_row'],'spreadsheet_name':sheet_name,'possible_candidates':[candidate['name'] for candidate in initials_candidates]})
+            continue
         suggestions=_suggest_candidates(sheet_name,[author for author in roster if author['id'] not in used])
         if len(suggestions)>1:
             ambiguous.append({'spreadsheet_row':row['_source_row'],'spreadsheet_name':sheet_name,'candidate_official_names':[candidate['official_name'] for candidate in suggestions],'reason':'Name variants are plausible but not an exact safe match; manual confirmation required.'})
@@ -176,6 +220,7 @@ def _build_mapping(spreadsheet_rows,roster):
         'identity_source_url':OFFICIAL_CSE_URL,
         'metrics_date':METRICS_DATE,
         'snapshot_date':METRICS_DATE,
+        'mapping_version':MAPPING_VERSION,
         'metrics_source':METRICS_SOURCE,
         'spreadsheet_record_count':len(spreadsheet_rows),
         'official_vfstr_cse_count':len(roster),
@@ -186,6 +231,7 @@ def _build_mapping(spreadsheet_rows,roster):
         'match_methods':{
             'normalized_exact':sum(item['match_method']=='normalized_exact' for item in matched),
             'exact_token_order_variant':sum(item['match_method']=='exact_token_order_variant' for item in matched),
+            'unique_initials_token_match':sum(item['match_method']=='unique_initials_token_match' for item in matched),
         },
         'matched':[{k:v for k,v in entry.items() if k!='row'} for entry in matched],
         'unmatched_spreadsheet_records':unmatched,
@@ -227,6 +273,7 @@ def import_april_2026_metrics(http_get=None):
     ambiguous=report['ambiguous_matches']
     imported=0
     failed=[]
+    profiles_needing_sync=[]
     for mapping in matched:
         row=mapping['row']
         author=next(item for item in roster if item['id']==mapping['vfstr_author_id'])
@@ -257,6 +304,9 @@ def import_april_2026_metrics(http_get=None):
             if not db.update_vfstr_research_data(author['id'],data):
                 raise RuntimeError('Verified VFSTR directory row could not be updated.')
             db.link_vfstr_author_profile(author['id'],faculty_id)
+            live_sources={metric['source'] for metric in db.latest_metrics(faculty_id) if metric.get('status')=='ok'}
+            if (gs_url and 'google_scholar' not in live_sources) or (scopus_id and 'scopus_search' not in live_sources):
+                profiles_needing_sync.append(faculty_id)
             db.upsert_metric_snapshot(faculty_id,{
                 'source':'vfstr_cse_dataset','snapshot_date':METRICS_DATE,'data_status':status,
                 'google_scholar_citations':data['google_scholar_citations'],
@@ -284,6 +334,7 @@ def import_april_2026_metrics(http_get=None):
     report['unmatched_vfstr_faculty']=[author['name'] for author in roster if author['id'] not in matched_ids]
     report_id=db.save_vfstr_metric_import_report(SPREADSHEET_URL,METRICS_DATE,report)
     report['report_id']=report_id
+    report['sync_recommended_faculty_ids']=list(dict.fromkeys(profiles_needing_sync))
     return report
 
 

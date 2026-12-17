@@ -27,7 +27,15 @@ except OSError:
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s',handlers=_log_handlers)
 logging.getLogger('httpx').setLevel(logging.WARNING)
 
+def metrics_import_needs_refresh():
+    latest=vfstr_cse_metrics.latest_import_report()
+    if not latest:
+        return True
+    return (latest.get('report') or {}).get('mapping_version') != vfstr_cse_metrics.MAPPING_VERSION
+
+
 def run_sync_once():
+    repaired_profile_ids=None
     try:
         provider=vfstr_authors.OfficialVFSTRCSERosterProvider()
         roster=vfstr_authors.refresh_from_provider(provider)
@@ -35,20 +43,21 @@ def run_sync_once():
             logger.warning('Scheduled VFSTR roster refresh failed: %s', roster['error_message'])
         else:
             logger.info('Scheduled VFSTR roster refresh completed: %s updated.', roster['updated'])
-            if vfstr_cse_metrics.latest_import_report() is None:
+            if metrics_import_needs_refresh():
                 try:
                     imported=vfstr_cse_metrics.import_april_2026_metrics()
+                    repaired_profile_ids=imported.get('sync_recommended_faculty_ids',[])
                     logger.info(
-                        'Restored VFSTR source links and historical snapshot: %s of %s rows matched.',
-                        imported['imported_count'],imported['spreadsheet_record_count'],
+                        'Restored VFSTR source links and historical snapshot: %s of %s rows matched; syncing %s newly linked profiles.',
+                        imported['imported_count'],imported['spreadsheet_record_count'],len(repaired_profile_ids),
                     )
                 except vfstr_cse_metrics.SpreadsheetImportError as error:
                     logger.warning('VFSTR snapshot restore failed; continuing with live sync: %s',error)
 
         outcome=batch.sync_many(
-            faculty_ids=vfstr_authors.current_faculty_ids(),
+            faculty_ids=repaired_profile_ids if repaired_profile_ids is not None else vfstr_authors.current_faculty_ids(),
             actor='scheduler',
-            kind='scheduled_sync',
+            kind='spreadsheet_link_repair' if repaired_profile_ids is not None else 'scheduled_sync',
         )
         if outcome['failed'] or outcome['partial']:
             logger.warning(
@@ -66,7 +75,7 @@ def run_sync_once():
 
 def sync_is_stale():
     """Detect a missing or overdue cron run so live metrics self-recover."""
-    if vfstr_cse_metrics.latest_import_report() is None:
+    if metrics_import_needs_refresh():
         return True
     runs=extras_db.sync_runs(limit=1)
     if not runs:
