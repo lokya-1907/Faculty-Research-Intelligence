@@ -94,7 +94,6 @@ report predates this, re-run `POST /api/v1/authors/metrics/import` once.
 |---|---|
 | `GET /api/v1/analytics/ranking` | Ranked cohort with percentiles, sortable, filterable |
 | `GET /api/v1/analytics/cohort` | Median / average / min / max / coverage per metric |
-| `GET /api/v1/analytics/compare` | Side-by-side for up to 6 profiles, with deltas |
 | `GET /api/v1/analytics/source-comparison/{id}` | Per-source view for one profile |
 | `GET /api/v1/analytics/dedupe/{id}` | Groups the same work across sources by DOI, then title |
 
