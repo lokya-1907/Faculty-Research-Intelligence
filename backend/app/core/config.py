@@ -75,15 +75,24 @@ class Settings:
         True,
     )
 
-    # Google Scholar / SerpAPI
+    # Google Scholar author profiles. Scrappa provides Scholar profile metrics
+    # in one request; keep SerpAPI available until its key is replaced.
+    scrappa_api_key = os.getenv("SCRAPPA_API_KEY", "").strip()
+
     serpapi_api_key = os.getenv(
         "SERPAPI_API_KEY",
         "",
     )
 
-    scholar_provider_url = os.getenv(
-        "SCHOLAR_PROVIDER_URL",
-        "https://serpapi.com/search?engine=google_scholar_author",
+    scholar_provider = (
+        os.getenv("SCHOLAR_PROVIDER", "").strip().lower()
+        or ("scrappa" if scrappa_api_key else "serpapi")
+    )
+
+    scholar_provider_url = os.getenv("SCHOLAR_PROVIDER_URL", "").strip() or (
+        "https://scrappa.co/api/google/scholar/author"
+        if scholar_provider == "scrappa"
+        else "https://serpapi.com/search?engine=google_scholar_author"
     )
 
     scholar_enabled = as_bool(
