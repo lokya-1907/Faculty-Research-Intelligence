@@ -373,7 +373,7 @@ function AnalyticsPanel({ apiFetch, openProfile }) {
       <p className="extras-note">Open a profile to copy its id, or pick from the ranking above.</p>
       {ranking && <div className="extras-actions">
         {ranking.entries.slice(0, 6).map(entry => (
-          <button className="secondary" key={entry.author_id} onClick={() => setCompareIds(current => current ? current + ', ' + entry.faculty_id : entry.faculty_id)}>
+          <button className="secondary" key={entry.author_id} onClick={() => setCompareIds(current => current ? current + ', ' + entry.author_id : entry.author_id)}>
             + {entry.name}
           </button>
         ))}
