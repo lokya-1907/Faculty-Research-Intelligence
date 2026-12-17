@@ -221,16 +221,22 @@ def list_authors(search='', department='', school='', designation='', research_a
     page=max(1,page)
     page_size=min(max(1,page_size),100)
     rows,total=db.vfstr_authors(search=search,department=department,school=school,designation=designation,research_area=research_area,has_google_scholar=has_google_scholar,has_scopus=has_scopus,data_status=data_status,sort=sort,limit=page_size,offset=(page-1)*page_size)
-    # Directory cards show live metrics only. Imported spreadsheet metrics
-    # remain available as historical snapshots on faculty profiles.
+    # Keep imported spreadsheet values as a dated fallback. Live provider
+    # metrics below take precedence whenever a successful sync is available.
     for author in rows:
-        author['google_scholar_citations']=None
-        author['google_scholar_h_index']=None
-        author['google_scholar_i10']=None
-        author['google_scholar_metrics_at']=None
-        author['scopus_citations']=None
-        author['scopus_h_index']=None
-        author['scopus_metrics_at']=None
+        snapshot_date=author.get('metrics_date')
+        scholar_snapshot={key:author.get(key) for key in (
+            'google_scholar_citations','google_scholar_h_index','google_scholar_i10',
+        )}
+        scopus_snapshot={key:author.get(key) for key in (
+            'scopus_citations','scopus_h_index',
+        )}
+        has_scholar_snapshot=any(value is not None for value in scholar_snapshot.values())
+        has_scopus_snapshot=any(value is not None for value in scopus_snapshot.values())
+        author['google_scholar_metrics_at']=snapshot_date if has_scholar_snapshot else None
+        author['google_scholar_metric_source']='vfstr_cse_dataset' if has_scholar_snapshot else None
+        author['scopus_metrics_at']=snapshot_date if has_scopus_snapshot else None
+        author['scopus_metric_source']='vfstr_cse_dataset' if has_scopus_snapshot else None
         author['google_scholar_sync_status']=None
         author['google_scholar_sync_message']=None
         author['google_scholar_last_attempt_at']=None
@@ -251,15 +257,26 @@ def list_authors(search='', department='', school='', designation='', research_a
                 if metric.get('status')=='ok'}
         scholar=latest.get('google_scholar')
         if scholar:
-            author['google_scholar_citations']=scholar.get('citations')
-            author['google_scholar_h_index']=scholar.get('h_index')
-            author['google_scholar_i10']=scholar.get('i10_index')
+            live={
+                'google_scholar_citations':scholar.get('citations'),
+                'google_scholar_h_index':scholar.get('h_index'),
+                'google_scholar_i10':scholar.get('i10_index'),
+            }
+            for key,value in live.items():
+                if value is not None:
+                    author[key]=value
             author['google_scholar_metrics_at']=scholar.get('captured_at')
+            used_snapshot=any(value is None and scholar_snapshot[key] is not None for key,value in live.items())
+            author['google_scholar_metric_source']='mixed' if used_snapshot else 'google_scholar'
         scopus=latest.get('scopus_search')
         if scopus:
-            author['scopus_citations']=scopus.get('citations')
-            author['scopus_h_index']=scopus.get('h_index')
+            live={'scopus_citations':scopus.get('citations'),'scopus_h_index':scopus.get('h_index')}
+            for key,value in live.items():
+                if value is not None:
+                    author[key]=value
             author['scopus_metrics_at']=scopus.get('captured_at')
+            used_snapshot=any(value is None and scopus_snapshot[key] is not None for key,value in live.items())
+            author['scopus_metric_source']='mixed' if used_snapshot else 'scopus_search'
     return {
         'authors':rows,
         'total':total,

@@ -100,7 +100,11 @@ function VFSTRAuthorCard({author,display,openProfile}){
  const syncDate=value=>value?new Date(value).toLocaleDateString(undefined,{month:'short',year:'numeric'}):null;
  const scholarSyncDate=syncDate(author.google_scholar_metrics_at);
  const scopusSyncDate=syncDate(author.scopus_metrics_at);
- const hasLiveMetrics=Boolean(scholarSyncDate||scopusSyncDate);
+ const hasScholarSnapshot=['vfstr_cse_dataset','mixed'].includes(author.google_scholar_metric_source);
+ const hasScopusSnapshot=['vfstr_cse_dataset','mixed'].includes(author.scopus_metric_source);
+ const hasScholarLive=['google_scholar','mixed'].includes(author.google_scholar_metric_source);
+ const hasScopusLive=['scopus_search','mixed'].includes(author.scopus_metric_source);
+ const hasLiveMetrics=(Boolean(scholarSyncDate)&&hasScholarLive)||(Boolean(scopusSyncDate)&&hasScopusLive);
  const scholarLinked=Boolean(author.google_scholar_url);
  const scopusLinked=Boolean(author.scopus_author_id);
  const syncNote=(date,status,linked)=>{
@@ -111,8 +115,10 @@ function VFSTRAuthorCard({author,display,openProfile}){
  };
  const failedSync=author.google_scholar_sync_status==='error'||author.scopus_sync_status==='error';
  const hasLinkedSource=scholarLinked||scopusLinked;
- const overallStatus=hasLiveMetrics?(failedSync?'Live metrics · refresh failed':'Live metrics'):failedSync?'Sync failed':hasLinkedSource?'Not synced':'Profile not linked';
- const overallNote=hasLiveMetrics?`Last synced: ${[scholarSyncDate,scopusSyncDate].filter(Boolean).join(' · ')}`:failedSync?'The latest provider request failed.':hasLinkedSource?'A linked source has not produced live metrics yet.':'No verified Scholar or Scopus profile is linked.';
+ const hasSheetSnapshot=hasScholarSnapshot||hasScopusSnapshot;
+ const overallStatus=hasLiveMetrics?(failedSync?'Live metrics · refresh failed':'Live metrics'):hasSheetSnapshot?(failedSync?'Spreadsheet snapshot · refresh failed':'Spreadsheet snapshot'):failedSync?'Sync failed':hasLinkedSource?'Not synced':'Profile not linked';
+ const liveSyncDates=[scholarSyncDate&&hasScholarLive?scholarSyncDate:null,scopusSyncDate&&hasScopusLive?scopusSyncDate:null].filter(Boolean);
+ const overallNote=hasLiveMetrics?`Last synced: ${liveSyncDates.join(' · ')}${hasSheetSnapshot?` · missing fields supplemented from the VFSTR spreadsheet (${author.metrics_date||'date unavailable'})`:''}`:hasSheetSnapshot?`Historical values from the VFSTR spreadsheet · ${author.metrics_date||'date unavailable'}${failedSync?' · latest live refresh failed':''}`:failedSync?'The latest provider request failed.':hasLinkedSource?'A linked source has not produced live metrics yet.':'No verified Scholar or Scopus profile is linked.';
  const metric=value=>value===null||value===undefined||value===''?<dd className="is-empty">N/A</dd>:<dd>{value}</dd>;
  const tags=[
   author.campus&&{key:'campus',label:author.campus},
@@ -130,8 +136,8 @@ function VFSTRAuthorCard({author,display,openProfile}){
    <span className="verified-mark" title="Verified from official VFSTR faculty directory"><CheckCircle2 size={18}/></span>
   </div>
   <div className="author-card-metrics">
-    <section className="author-metric-panel scholar" aria-labelledby={`scholar-${author.id}`}><h4 id={`scholar-${author.id}`}><i aria-hidden="true"/>Google Scholar</h4><dl><div><dt>Citations</dt>{metric(author.google_scholar_citations)}</div><div><dt>h-index</dt>{metric(author.google_scholar_h_index)}</div><div><dt>i10-index</dt>{metric(author.google_scholar_i10)}</div></dl><small title={author.google_scholar_sync_message||undefined}>{syncNote(scholarSyncDate,author.google_scholar_sync_status,scholarLinked)}</small></section>
-    <section className="author-metric-panel scopus" aria-labelledby={`scopus-${author.id}`}><h4 id={`scopus-${author.id}`}><i aria-hidden="true"/>Scopus</h4><dl><div><dt>Citations</dt>{metric(author.scopus_citations)}</div><div><dt>h-index</dt>{metric(author.scopus_h_index)}</div><div><dt>Author ID</dt>{author.scopus_author_id?<dd className="is-id" title={author.scopus_author_id}>{author.scopus_author_id}</dd>:<dd className="is-empty" aria-label="Scopus author ID not available">N/A</dd>}</div></dl><small title={author.scopus_sync_message||undefined}>{syncNote(scopusSyncDate,author.scopus_sync_status,scopusLinked)}{scopusSyncDate?' · Scopus Search':''}</small></section>
+    <section className="author-metric-panel scholar" aria-labelledby={`scholar-${author.id}`}><h4 id={`scholar-${author.id}`}><i aria-hidden="true"/>Google Scholar</h4><dl><div><dt>Citations</dt>{metric(author.google_scholar_citations)}</div><div><dt>h-index</dt>{metric(author.google_scholar_h_index)}</div><div><dt>i10-index</dt>{metric(author.google_scholar_i10)}</div></dl><small title={author.google_scholar_sync_message||undefined}>{hasScholarSnapshot?`${hasScholarLive?'Live sync + spreadsheet fallback':'Spreadsheet snapshot'} · ${author.metrics_date||scholarSyncDate||'date unavailable'}`:syncNote(scholarSyncDate,author.google_scholar_sync_status,scholarLinked)}</small></section>
+    <section className="author-metric-panel scopus" aria-labelledby={`scopus-${author.id}`}><h4 id={`scopus-${author.id}`}><i aria-hidden="true"/>Scopus</h4><dl><div><dt>Citations</dt>{metric(author.scopus_citations)}</div><div><dt>h-index</dt>{metric(author.scopus_h_index)}</div><div><dt>Author ID</dt>{author.scopus_author_id?<dd className="is-id" title={author.scopus_author_id}>{author.scopus_author_id}</dd>:<dd className="is-empty" aria-label="Scopus author ID not available">N/A</dd>}</div></dl><small title={author.scopus_sync_message||undefined}>{hasScopusSnapshot?`${hasScopusLive?'Live sync + spreadsheet fallback':'Spreadsheet snapshot'} · ${author.metrics_date||scopusSyncDate||'date unavailable'}`:`${syncNote(scopusSyncDate,author.scopus_sync_status,scopusLinked)}${scopusSyncDate?' · Scopus Search':''}`}</small></section>
   </div>
   <div className="author-status-row"><span className={'author-status-pill '+(hasLiveMetrics?'is-updated':'is-muted')}>{overallStatus}</span><span className="author-status-note" title={[author.google_scholar_sync_message,author.scopus_sync_message].filter(Boolean).join(' · ')||undefined}>{overallNote}</span></div>
   <div className="author-card-body">

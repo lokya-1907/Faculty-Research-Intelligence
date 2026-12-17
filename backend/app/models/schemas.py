@@ -75,7 +75,9 @@ class VFSTRAuthor(BaseModel):
     data_status: Optional[str] = None
     metrics_date: Optional[str] = None
     google_scholar_metrics_at: Optional[str] = None
+    google_scholar_metric_source: Optional[str] = None
     scopus_metrics_at: Optional[str] = None
+    scopus_metric_source: Optional[str] = None
     google_scholar_sync_status: Optional[str] = None
     google_scholar_sync_message: Optional[str] = None
     google_scholar_last_attempt_at: Optional[str] = None
