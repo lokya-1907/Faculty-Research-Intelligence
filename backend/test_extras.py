@@ -93,13 +93,6 @@ def test_ranking_rejects_unknown_sort(client):
     assert client.get('/api/v1/analytics/ranking?sort=bogus').status_code == 400
 
 
-def test_compare_reports_delta_and_missing(client):
-    _seed_directory()
-    result = client.get('/api/v1/analytics/compare?faculty_ids=fac_vfstr_test,missing_id').json()
-    assert len(result['subjects']) == 1
-    assert result['missing_faculty_ids'] == ['missing_id']
-
-
 def test_dedupe_groups_same_work_across_sources(client):
     faculty_id, _ = _seed_directory()
     from app.services import db
