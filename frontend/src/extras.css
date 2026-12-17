@@ -48,15 +48,6 @@
 .extras-pill.warn { background: #fdf4e6; color: #9a6a1c; }
 .extras-pill.bad { background: #fdecec; color: #a63b3b; }
 
-.compare-picker { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: end; margin-top: 12px; }
-.compare-picker label { display: grid; gap: 6px; color: #69758a; font-size: 10px; font-weight: 700; }
-.compare-picker input { height: 40px; border: 1px solid #dce1eb; border-radius: 8px; padding: 0 11px; font: inherit; font-size: 12px; }
-.compare-grid { display: grid; grid-template-columns: minmax(0,1.2fr) repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 14px; }
-.compare-cell { padding: 11px 13px; border: 1px solid #e8ecf3; border-radius: 10px; background: #fff; }
-.compare-cell.head { background: #f7f9fc; color: #202b40; font-size: 12px; font-weight: 700; }
-.compare-cell span { display: block; color: #778196; font-size: 9px; }
-.compare-cell strong { display: block; margin-top: 3px; color: #182238; font-size: 16px; font-variant-numeric: tabular-nums; }
-.compare-cell small { display: block; margin-top: 3px; color: #98a1b0; font-size: 9px; }
 
 @media (max-width: 900px) {
   .extras-grid { grid-template-columns: 1fr; }
@@ -65,8 +56,6 @@
   .rank-row .rank-department { display: none; }
   .review-row { grid-template-columns: 1fr; }
   .review-state { justify-content: flex-start; }
-  .compare-grid { grid-template-columns: 1fr; }
-  .compare-picker { grid-template-columns: 1fr; }
 }
 
 /* Screen-reader-only live region: announces async state changes without
