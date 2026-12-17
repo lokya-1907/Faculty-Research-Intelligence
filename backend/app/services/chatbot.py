@@ -2,6 +2,7 @@
 import logging
 import json
 import re
+from difflib import SequenceMatcher
 from collections import Counter
 
 import httpx
@@ -45,13 +46,73 @@ def _normalized(value):
     return re.sub(r'[^a-z0-9]+', ' ', str(value or '').casefold()).strip()
 
 
+NAME_STOPWORDS = {
+    'a', 'about', 'among', 'and', 'are', 'at', 'can', 'compare', 'does', 'dr',
+    'explain', 'find', 'for', 'from', 'give', 'has', 'have', 'help', 'highest',
+    'how', 'i', 'in', 'is', 'list', 'me', 'of', 'on', 'or', 'prof', 'professor',
+    'please', 'research', 'show', 'tell', 'the', 'to', 'what', 'who', 'with',
+}
+NAME_TITLES = {'dr', 'doctor', 'prof', 'professor', 'mr', 'mrs', 'ms'}
+
+def _name_match_score(question, name):
+    question_tokens = [token for token in _normalized(question).split() if token not in NAME_STOPWORDS]
+    name_tokens = [token for token in _normalized(name).split() if token not in NAME_TITLES]
+    if not question_tokens or not name_tokens:
+        return None
+
+    # Score one-to-one token pairs so an accidental repeated word cannot inflate a match.
+    pairs = []
+    for name_token in name_tokens:
+        for question_token in question_tokens:
+            if name_token == question_token:
+                pairs.append((1.0, name_token, question_token))
+            elif len(question_token) == 1 and name_token.startswith(question_token):
+                pairs.append((0.55, name_token, question_token))
+            elif len(name_token) == 1 and question_token.startswith(name_token):
+                pairs.append((0.55, name_token, question_token))
+            elif min(len(name_token), len(question_token)) >= 4:
+                ratio = SequenceMatcher(None, name_token, question_token).ratio()
+                if ratio >= 0.86:
+                    pairs.append((0.8, name_token, question_token))
+
+    used_name, used_question = set(), set()
+    score, exact = 0.0, 0
+    for value, name_token, question_token in sorted(pairs, reverse=True):
+        if name_token in used_name or question_token in used_question:
+            continue
+        used_name.add(name_token)
+        used_question.add(question_token)
+        score += value
+        exact += value == 1.0
+
+    # Require multiple independent name clues; ambiguous one-word surnames do not count.
+    if exact >= 2 and score >= 2.4:
+        return score / len(name_tokens), exact
+    return None
+
+
 def _mentioned_authors(question, authors):
     normalized_question = f' {_normalized(question)} '
-    matches = [
-        author for author in authors
-        if author.get('name') and f' {_normalized(author["name"])} ' in normalized_question
+    matches = []
+    for author in authors:
+        name = author.get('name') or ''
+        normalized_name = _normalized(name)
+        if not normalized_name:
+            continue
+        if f' {normalized_name} ' in normalized_question:
+            matches.append((author, 2.0, len(normalized_name)))
+            continue
+        scored = _name_match_score(question, name)
+        if scored:
+            coverage, exact = scored
+            matches.append((author, coverage, exact))
+    return [
+        author for author, _, _ in sorted(
+            matches,
+            key=lambda item: (item[1], item[2], len(_normalized(item[0].get('name')))),
+            reverse=True,
+        )
     ]
-    return sorted(matches, key=lambda author: len(_normalized(author['name'])), reverse=True)
 
 
 def _metric_value(author, key):
@@ -164,12 +225,27 @@ def _research_terms(question):
         'work', 'find', 'show', 'list', 'give', 'me', 'please', 'department', 'from',
         'have', 'has', 'doing', 'that', 'their', 'interest', 'interests', 'area', 'areas',
     }
-    terms = [word for word in _normalized(value).split() if len(word) > 1 and word not in ignored]
-    if terms in (['ai'], ['artificial', 'intelligence'], ['machine', 'learning']):
-        return ['artificial intelligence', 'machine learning', 'ai', 'ml']
-    if terms == ['cyber', 'security']:
-        return ['cybersecurity', 'cyber security']
-    return list(dict.fromkeys(terms))
+    normalized_value = _normalized(value)
+    terms = [word for word in normalized_value.split() if len(word) > 1 and word not in ignored]
+    aliases = {
+        'ai': ('artificial intelligence',),
+        'ml': ('machine learning',),
+        'nlp': ('natural language processing',),
+        'iot': ('internet of things',),
+        'cv': ('computer vision',),
+        'dip': ('digital image processing',),
+        'cyber security': ('cybersecurity',),
+        'cybersecurity': ('cyber security',),
+    }
+    expanded = list(terms)
+    for alias, equivalents in aliases.items():
+        if re.search(rf'\\b{re.escape(alias)}\\b', normalized_value):
+            expanded.extend(equivalents)
+    if 'artificial intelligence' in normalized_value or 'machine learning' in normalized_value:
+        expanded.extend(('ai', 'ml', 'artificial intelligence', 'machine learning'))
+    if 'cyber security' in normalized_value or 'cybersecurity' in normalized_value:
+        expanded.extend(('cybersecurity', 'cyber security'))
+    return list(dict.fromkeys(expanded))
 
 
 def _area_matches(author, terms):
@@ -178,28 +254,48 @@ def _area_matches(author, terms):
         interests = [interests]
     interest_text = _normalized(' '.join(interests))
     department_text = _normalized(author.get('department'))
-    return any(
-        f' {term} ' in f' {interest_text} ' or f' {term} ' in f' {department_text} '
-        for term in terms
-    )
+    searchable = f' {interest_text} {department_text} '
+    aliases = {
+        ' ai ': ' artificial intelligence ',
+        ' ml ': ' machine learning ',
+        ' nlp ': ' natural language processing ',
+        ' iot ': ' internet of things ',
+        ' cv ': ' computer vision ',
+        ' dip ': ' digital image processing ',
+        ' cyber security ': ' cybersecurity ',
+        ' cybersecurity ': ' cyber security ',
+    }
+    for alias, expanded in aliases.items():
+        searchable = searchable.replace(alias, f'{alias} {expanded}')
+    return any(f' {term} ' in searchable for term in terms)
 
 
 def _metric_requested(question):
-    lower = question.casefold()
-    if 'i10' in lower:
+    lower = _normalized(question)
+    has_scopus = 'scopus' in lower
+    has_scholar = 'scholar' in lower or 'google' in lower
+    if re.search(r'\\bi\\s*10\\b', lower):
         return 'google_scholar_i10'
-    if 'h-index' in lower or 'h index' in lower:
-        if 'scopus' in lower:
+    if re.search(r'\\bh[\\s-]*index\\b', lower):
+        if has_scopus:
             return 'scopus_h_index'
-        if 'scholar' in lower or 'google' in lower:
+        if has_scholar:
             return 'google_scholar_h_index'
         return None
-    if 'citation' in lower or 'cited' in lower:
-        if 'scopus' in lower:
+    if re.search(r'\\b(citations?|cited|cites)\\b', lower):
+        if has_scopus:
             return 'scopus_citations'
-        if 'scholar' in lower or 'google' in lower:
+        if has_scholar:
             return 'google_scholar_citations'
     return None
+
+
+def _is_ranking_request(question):
+    lower = _normalized(question)
+    ranking_words = {'highest', 'most', 'top', 'largest', 'greatest', 'maximum', 'max', 'best', 'leading'}
+    metric_words = {'citation', 'citations', 'cited', 'h', 'index', 'i10'}
+    words = set(lower.split())
+    return bool(words & ranking_words) and bool(words & metric_words)
 
 
 def _ranking_reply(authors, question):
@@ -294,7 +390,7 @@ def _build_research_answer(question):
             evidence = [{'research_area': name, 'faculty_count': count} for name, count in top]
         return {'reply': reply, 'evidence': evidence, 'sources': []}
 
-    if 'highest' in lower or 'most citations' in lower or 'top' in lower:
+    if _is_ranking_request(question):
         reply, evidence, sources = _ranking_reply(authors, question)
         return {'reply': reply, 'evidence': evidence, 'sources': sources}
 
