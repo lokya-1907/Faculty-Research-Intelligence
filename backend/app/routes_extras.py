@@ -191,16 +191,6 @@ def ranking(
     return analytics.ranking(sort, limit, department, school, designation, include_missing)
 
 
-@router.get('/analytics/compare')
-def compare(faculty_ids: str = Query(..., description='Comma-separated faculty ids, at most 6.')):
-    ids = [value.strip() for value in faculty_ids.split(',') if value.strip()]
-    if not ids:
-        raise HTTPException(400, 'At least one faculty id is required.')
-    if len(ids) > 6:
-        raise HTTPException(400, 'At most 6 faculty profiles can be compared at once.')
-    return analytics.compare(ids)
-
-
 @router.get('/analytics/source-comparison/{faculty_id}')
 def source_comparison(faculty_id: str):
     try:
