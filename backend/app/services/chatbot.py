@@ -86,7 +86,7 @@ def _name_match_score(question, name):
         exact += value == 1.0
 
     # Require multiple independent name clues; ambiguous one-word surnames do not count.
-    if exact >= 2 and score >= 2.4:
+    if exact >= 2 and (score >= 2.4 or exact == len(name_tokens)):
         return score / len(name_tokens), exact
     return None
 
@@ -239,7 +239,7 @@ def _research_terms(question):
     }
     expanded = list(terms)
     for alias, equivalents in aliases.items():
-        if re.search(rf'\\b{re.escape(alias)}\\b', normalized_value):
+        if re.search(rf'\b{re.escape(alias)}\b', normalized_value):
             expanded.extend(equivalents)
     if 'artificial intelligence' in normalized_value or 'machine learning' in normalized_value:
         expanded.extend(('ai', 'ml', 'artificial intelligence', 'machine learning'))
@@ -274,15 +274,15 @@ def _metric_requested(question):
     lower = _normalized(question)
     has_scopus = 'scopus' in lower
     has_scholar = 'scholar' in lower or 'google' in lower
-    if re.search(r'\\bi\\s*10\\b', lower):
+    if re.search(r'\bi\s*10\b', lower):
         return 'google_scholar_i10'
-    if re.search(r'\\bh[\\s-]*index\\b', lower):
+    if re.search(r'\bh[\s-]*index\b', lower):
         if has_scopus:
             return 'scopus_h_index'
         if has_scholar:
             return 'google_scholar_h_index'
         return None
-    if re.search(r'\\b(citations?|cited|cites)\\b', lower):
+    if re.search(r'\b(citations?|cited|cites)\b', lower):
         if has_scopus:
             return 'scopus_citations'
         if has_scholar:
