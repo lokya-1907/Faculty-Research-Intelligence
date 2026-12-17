@@ -566,13 +566,21 @@ async def _call_ai(question, history, evidence=None, researchpulse=False):
     endpoint = settings.ai_base_url
     if not endpoint.endswith('/chat/completions'):
         endpoint += '/chat/completions'
+    model = settings.ai_model
+    is_gemini = settings.ai_base_url.startswith('https://generativelanguage.googleapis.com/')
+    # The previously configured Gemini Flash model has higher latency for this
+    # short-turn chat. Move that default to Google's faster Flash-Lite model.
+    if is_gemini and model.casefold() == 'gemini-3.8-flash':
+        model = 'gemini-3.5-flash-lite'
+        logger.info('Using Gemini Flash-Lite for lower-latency chat replies.')
+
     request_payload = {
-        'model': settings.ai_model,
+        'model': model,
         'messages': messages,
         'temperature': 0.45,
-        'max_tokens': 512,
+        'max_tokens': 384,
     }
-    if settings.ai_base_url.startswith('https://generativelanguage.googleapis.com/'):
+    if is_gemini:
         request_payload['reasoning_effort'] = 'low'
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0)) as client:
