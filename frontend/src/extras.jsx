@@ -1,13 +1,13 @@
 /* Additive workspace panels: exports, unmatched-row review, cohort analytics and
    batch synchronisation. New routes only; no existing page is modified. */
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, BarChart3, CheckCircle2, Database, Download, GitCompare, Link2, RefreshCw, Trash2, X } from 'lucide-react';
+import { AlertCircle, BarChart3, CheckCircle2, Database, Download, Link2, RefreshCw, Trash2, X } from 'lucide-react';
 import './extras.css';
 
 const EXTRA_SECTIONS = [
   { id: 'exports', label: 'Exports', icon: Download, blurb: 'Download the directory, metrics and publications as CSV or Excel.' },
   { id: 'review', label: 'Import Review', icon: Link2, blurb: 'Link the spreadsheet rows the automatic import could not match safely.' },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3, blurb: 'Cohort ranking, percentiles and side-by-side comparison.' },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3, blurb: 'Cohort ranking and percentiles.' },
   { id: 'operations', label: 'Operations', icon: Database, blurb: 'Batch synchronization, failure history and database health.' },
 ];
 
@@ -270,12 +270,10 @@ function ReviewPanel({ apiFetch }) {
 
 /* ---------------------------------------------------------------- analytics */
 
-function AnalyticsPanel({ apiFetch, openProfile }) {
+function AnalyticsPanel({ apiFetch }) {
   const [sort, setSort] = useState('scopus_citations');
   const [department, setDepartment] = useState('');
   const [ranking, setRanking] = useState(null);
-  const [compareIds, setCompareIds] = useState('');
-  const [comparison, setComparison] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -295,23 +293,6 @@ function AnalyticsPanel({ apiFetch, openProfile }) {
     }
   };
   useEffect(() => { load(); }, [sort, department]);
-
-  const runCompare = async () => {
-    const ids = compareIds.split(',').map(value => value.trim()).filter(Boolean);
-    if (!ids.length) { setError('Enter at least one faculty id, or open profiles and copy their ids.'); return; }
-    setBusy(true);
-    setError('');
-    try {
-      const response = await apiFetch('/api/v1/analytics/compare?faculty_ids=' + encodeURIComponent(ids.join(',')));
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || 'Comparison failed.');
-      setComparison(result);
-    } catch (compareError) {
-      setError(compareError.message);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return <>
     <div className="sr-status" role="status" aria-live="polite">
@@ -343,42 +324,6 @@ function AnalyticsPanel({ apiFetch, openProfile }) {
       {ranking && <p className="extras-note">{ranking.note}</p>}
     </article>
 
-    <article className="extras-card">
-      <span className="label">SIDE-BY-SIDE COMPARISON</span>
-      <h3>Compare up to six profiles</h3>
-      <div className="compare-picker">
-        <label>Faculty ids (comma separated)
-          <input value={compareIds} onChange={event => setCompareIds(event.target.value)} placeholder="fac_vfstr_..., fac_vfstr_..." />
-        </label>
-        <button className="primary" onClick={runCompare} disabled={busy}><GitCompare size={15} />Compare</button>
-      </div>
-      {comparison && comparison.subjects.length > 0 && <div className="compare-grid">
-        <div className="compare-cell head">Metric</div>
-        {comparison.subjects.map(subject => <div className="compare-cell head" key={subject.faculty_id}>{subject.name}<small style={{ fontWeight: 400 }}>{subject.designation || '—'}</small></div>)}
-        {Object.keys(METRIC_LABELS).map(key => (
-          <React.Fragment key={key}>
-            <div className="compare-cell"><span>{METRIC_LABELS[key]}</span><small>value · percentile</small></div>
-            {comparison.subjects.map(subject => {
-              const cell = subject.metrics[key] || {};
-              return <div className="compare-cell" key={subject.faculty_id + key}>
-                <strong>{cell.value === null || cell.value === undefined ? 'Not reported' : cell.value}</strong>
-                <small>{cell.percentile === null || cell.percentile === undefined ? '—' : cell.percentile + ' percentile'}</small>
-              </div>;
-            })}
-          </React.Fragment>
-        ))}
-      </div>}
-      {comparison && comparison.missing_faculty_ids.length > 0 && <p className="extras-note">Not found: {comparison.missing_faculty_ids.join(', ')}</p>}
-      {comparison && <p className="extras-note">{comparison.note}</p>}
-      <p className="extras-note">Open a profile to copy its id, or pick from the ranking above.</p>
-      {ranking && <div className="extras-actions">
-        {ranking.entries.slice(0, 6).map(entry => (
-          <button className="secondary" key={entry.author_id} onClick={() => setCompareIds(current => current ? current + ', ' + entry.author_id : entry.author_id)}>
-            + {entry.name}
-          </button>
-        ))}
-      </div>}
-    </article>
   </>;
 }
 
