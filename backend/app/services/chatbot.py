@@ -569,13 +569,13 @@ async def _call_ai(question, history, evidence=None, researchpulse=False):
     request_payload = {
         'model': settings.ai_model,
         'messages': messages,
-        'temperature': 0.2,
-        'max_tokens': 700,
+        'temperature': 0.45,
+        'max_tokens': 512,
     }
     if settings.ai_base_url.startswith('https://generativelanguage.googleapis.com/'):
         request_payload['reasoning_effort'] = 'low'
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0)) as client:
             response = await client.post(
                 endpoint,
                 headers={'Authorization': f'Bearer {settings.ai_api_key}'},
@@ -587,13 +587,33 @@ async def _call_ai(question, history, evidence=None, researchpulse=False):
         if not isinstance(reply, str) or not reply.strip():
             raise ValueError('The AI provider returned an empty reply.')
         return reply.strip()
+    except httpx.TimeoutException as error:
+        logger.warning('AI provider request timed out after 18 seconds.')
+        raise AIProviderError(
+            'The AI provider took too long to respond. Please try again; if this keeps happening, check the provider status and model settings in Render.'
+        ) from error
     except httpx.HTTPStatusError as error:
         category = _provider_error_category(error.response)
-        logger.warning('AI provider request failed: HTTP %s (%s)', error.response.status_code, category)
-        raise AIProviderError('The AI provider is unavailable or returned an invalid response.') from error
+        status = error.response.status_code
+        logger.warning('AI provider request failed: HTTP %s (%s)', status, category)
+        if category == 'credentials_or_permissions':
+            message = 'The configured AI provider rejected its API key or permissions. Check AI_API_KEY in Render.'
+        elif category == 'rate_limited':
+            message = 'The AI provider rate limit or quota was reached. Check its account quota and try again later.'
+        elif category == 'model_unavailable':
+            message = 'The configured AI model is unavailable. Check AI_MODEL in Render.'
+        elif category == 'endpoint_not_found':
+            message = 'The AI provider endpoint could not be found. Check AI_BASE_URL in Render.'
+        elif status >= 500:
+            message = 'The AI provider is temporarily unavailable. Please try again shortly.'
+        else:
+            message = f'The AI provider rejected the request (HTTP {status}). Check the AI model and endpoint settings in Render.'
+        raise AIProviderError(message) from error
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
         logger.warning('AI provider request failed: %s', type(error).__name__)
-        raise AIProviderError('The AI provider is unavailable or returned an invalid response.') from error
+        raise AIProviderError(
+            'Could not reach the configured AI provider or read its response. Check AI_BASE_URL and AI_MODEL in Render.'
+        ) from error
 
 
 async def answer(message, conversation_history=None):
