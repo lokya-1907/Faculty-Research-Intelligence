@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.models.schemas import FacultySearchRequest, FacultyCandidate, FacultyProfile, SearchHistoryItem, SyncResponse, ScopusSearchPublication, VFSTRAuthor, VFSTRAuthorPage, VFSTRDepartments, VFSTRAuthorRefreshResult, LoginRequest, LoginResponse, ChatRequest, ChatResponse
 from app.services import auth, db, service, vfstr_authors, vfstr_cse_metrics
 from app.services import extras_db, http_client, chatbot, rate_limit
-from app.services import maintenance
+from app.services import maintenance, scholar
 from app import routes_extras
 
 logger=logging.getLogger('researchpulse')
@@ -169,7 +169,7 @@ async def require_auth(request, call_next):
 @app.get('/api/v1/health')
 def health():
     failures=extras_db.sync_failure_summary()
-    return {'status':'ok','version':settings.version,'scopus_configured':bool(settings.scopus_api_key) and settings.scopus_enabled,'google_scholar_configured':bool(settings.serpapi_api_key) and settings.scholar_enabled,'university':settings.university_name,
+    return {'status':'ok','version':settings.version,'scopus_configured':bool(settings.scopus_api_key) and settings.scopus_enabled,'google_scholar_configured':scholar.is_configured(),'university':settings.university_name,
             'last_sync_success':failures['last_success']['finished_at'] if failures['last_success'] else None,
             'last_sync_failure':failures['last_failure']['finished_at'] if failures['last_failure'] else None,
             'failing_sources':[row['source'] for row in failures['failing_sources'] if row['failures']],
@@ -272,7 +272,7 @@ def clear_history(): db.clear_history(); return {'status':'ok'}
 def delete_history(item_id:int): db.delete_history_item(item_id); return {'status':'ok'}
 
 @app.get('/api/v1/config')
-def config(): return {'university':settings.university_name,'sync_interval_hours':settings.sync_interval_hours,'scopus_live':bool(settings.scopus_api_key) and settings.scopus_enabled,'scholar_live':bool(settings.serpapi_api_key) and settings.scholar_enabled}
+def config(): return {'university':settings.university_name,'sync_interval_hours':settings.sync_interval_hours,'scopus_live':bool(settings.scopus_api_key) and settings.scopus_enabled,'scholar_live':scholar.is_configured()}
 
 @app.get('/api/v1/authors',response_model=VFSTRAuthorPage)
 def list_vfstr_authors(search: str='',department: str='',school: str='',designation: str='',research_area: str='',has_google_scholar: bool|None=None,has_scopus: bool|None=None,data_status: str='',sort: str='name_az',page: int=Query(1,ge=1),page_size: int=Query(24,ge=1,le=100)):
