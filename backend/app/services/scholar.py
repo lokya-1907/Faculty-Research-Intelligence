@@ -9,6 +9,22 @@ class ScholarError(RuntimeError):
     pass
 
 
+def provider_api_key():
+    if settings.scholar_provider == 'scrappa':
+        return settings.scrappa_api_key
+    if settings.scholar_provider == 'serpapi':
+        return settings.serpapi_api_key
+    return ''
+
+
+def provider_key_setting():
+    return 'SCRAPPA_API_KEY' if settings.scholar_provider == 'scrappa' else 'SERPAPI_API_KEY'
+
+
+def is_configured():
+    return settings.scholar_enabled and bool(provider_api_key())
+
+
 def _metrics_from(data):
     cited_by = data.get('cited_by') or {}
     metrics = {}
