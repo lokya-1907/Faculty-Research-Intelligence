@@ -123,8 +123,8 @@ def sync(fid):
         if not scholar.settings.scholar_enabled:
             message='Google Scholar synchronization is disabled. Set SCHOLAR_ENABLED=true in backend/.env.'
             statuses['google_scholar']='disabled'; messages.append(message); db.log_sync(fid,'google_scholar','skipped',message)
-        elif not scholar.settings.serpapi_api_key:
-            message='Google Scholar synchronization requires SERPAPI_API_KEY in backend/.env.'
+        elif not scholar.provider_api_key():
+            message=f'Google Scholar synchronization requires {scholar.provider_key_setting()} in backend/.env.'
             statuses['google_scholar']='not_configured'; messages.append(message); db.log_sync(fid,'google_scholar','skipped',message)
         else:
             try:
